@@ -174,6 +174,9 @@ struct EngineChoices {
     u32 filters = 0;                          ///< the EngineFilters the title has, a bit each
     std::array<u8, EngineValueCount> value{}; ///< the player's choice of each (0: the game's own)
     u32 filters_off = 0;                      ///< the filters the player left out
+    /// The values whose title default (TitleEngineDefault) has been given once, a bit each: from
+    /// then on the player's choice stands, whatever it is.
+    u32 tuned = 0;
 };
 
 /// Whether the setting (EngineSettings' index) is on for the title.

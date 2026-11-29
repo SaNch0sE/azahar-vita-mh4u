@@ -2231,6 +2231,9 @@ void ReadEngineLocked() {
         if (const char* at = field(" filtersoff ")) {
             c.filters_off = static_cast<u32>(std::strtoul(at, nullptr, 16));
         }
+        if (const char* at = field(" tuned ")) {
+            c.tuned = static_cast<u32>(std::strtoul(at, nullptr, 16));
+        }
         if (const char* at = field(" choices ")) {
             for (std::size_t v = 0; v < EngineValueCount && *at != 0 && *at != '\n'; v++) {
                 const unsigned long choice = std::strtoul(at, nullptr, 10);
@@ -2273,10 +2276,10 @@ void WriteEngineLocked() {
         }
         std::fprintf(f,
                      "%016llX finder %u found %u defaults %#010x on %#010x off %#010x bits %s "
-                     "values %x filters %x choices %s filtersoff %x\n",
+                     "values %x filters %x choices %s filtersoff %x tuned %x\n",
                      static_cast<unsigned long long>(id), c.scanned ? FinderVersion : 0u,
                      c.found ? 1u : 0u, c.defaults, c.on, c.off, bits.c_str(), c.values, c.filters,
-                     choices.c_str(), c.filters_off);
+                     choices.c_str(), c.filters_off, c.tuned);
     }
     std::fclose(f);
 }
@@ -2408,6 +2411,18 @@ void SetEngineFilterOff(u64 title_id, std::size_t filter, bool off) {
     WriteEngineLocked();
 }
 
+/// A value's choice a title starts with instead of the game's own, given once (EngineChoices::
+/// tuned): Monster Hunter 4 Ultimate's frame rate limit at 30. The game asks for 60 until the
+/// Heavenfall mod's FPS setting is chosen in its START menu, which a new player reaches only after
+/// the prologue: the title menu and the prologue ran at 92-97% speed trying for 60, and at a
+/// steady 30 and full speed with the limit.
+std::optional<u8> TitleEngineDefault(u64 title_id, std::size_t value) {
+    if (title_id == MonsterHunter4UltimateUsa && value == 0) {
+        return 1; // engine_values[0] mMaxFps: 30
+    }
+    return std::nullopt;
+}
+
 void NoteEngineFound(u64 title_id, const RenderConfig& config) {
     const u32 defaults = config.defaults.empty() ? 0 : config.defaults.front().value;
     u32 values = 0;
@@ -2421,7 +2436,19 @@ void NoteEngineFound(u64 title_id, const RenderConfig& config) {
     std::scoped_lock lock{engine_mutex};
     ReadEngineLocked();
     EngineChoices& c = engine_titles[title_id];
-    if (c.scanned && c.found && c.defaults == defaults && c.bits == config.bits &&
+    // The title's defaults for the values it has, once each, where the player chose none.
+    bool tuned = false;
+    for (std::size_t v = 0; v < EngineValueCount; v++) {
+        const auto choice = TitleEngineDefault(title_id, v);
+        if (choice && (values >> v & 1) != 0 && (c.tuned >> v & 1) == 0) {
+            if (c.value[v] == 0) {
+                c.value[v] = *choice;
+            }
+            c.tuned |= 1u << v;
+            tuned = true;
+        }
+    }
+    if (!tuned && c.scanned && c.found && c.defaults == defaults && c.bits == config.bits &&
         c.values == values && c.filters == filters) {
         return;
     }
