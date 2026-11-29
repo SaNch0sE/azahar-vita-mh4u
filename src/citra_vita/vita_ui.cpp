@@ -4509,13 +4509,9 @@ bool Ui::LaunchChecked(const std::string& path, const std::function<void()>& pre
 Ui::Action Ui::DrawPauseMenu() {
     Action action = Action::None;
     const ImVec2 Tile(236.0f, 72.0f);
-    // The title line and the lines of two tiles (a diagnostics build's Dump frame makes a fourth),
-    // with the window's padding and spacing.
-#ifdef VITA_DIAGNOSTICS
+    // The title line and the lines of two tiles (seven tiles, a diagnostics build's Dump frame
+    // the eighth), with the window's padding and spacing.
     constexpr float Lines = 4.0f;
-#else
-    constexpr float Lines = 3.0f;
-#endif
     BeginCentered("##pause", 2.0f * Tile.x + 10.0f + 32.0f,
                   32.0f + TitleSize + 6.0f + 10.0f + Lines * Tile.y + (Lines - 1.0f) * 10.0f);
     {
@@ -4559,6 +4555,12 @@ Ui::Action Ui::DrawPauseMenu() {
         system.GetAppLoader().ReadProgramId(program_id);
         slot_states = Core::ListSaveStates(program_id, system.Movie().GetCurrentMovieID());
         state = State::Savestates;
+        overlay_focused = false;
+        focus_first_row = true;
+    }
+    if (tile(Tr("System"), Icon::Gear)) {
+        system_brightness = azaharBrightness(-1);
+        state = State::System;
         overlay_focused = false;
         focus_first_row = true;
     }
@@ -4667,6 +4669,136 @@ Ui::Action Ui::DrawSavestates() {
         focus_first_row = true;
     }
     return action;
+}
+
+Ui::Action Ui::DrawSystem() {
+    BeginBackdrop("##system_backdrop", Icon::Gear, Tr("System"), game_name);
+    bool back = FooterButton(BackGlyph(), Tr("Back"));
+    EndBackdrop();
+
+    BeginList("##system_rows", ImVec2(Margin - 4.0f, HeaderHeight + 8.0f),
+              ImVec2(ScreenWidth - Margin + 4.0f, ScreenHeight - FooterHeight - 8.0f));
+    constexpr float Pad = 18.0f;
+    constexpr float BarWidth = 220.0f;
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float number_width = ImGui::CalcTextSize("100%").x;
+    // One row: its label at the left; a switch, or a bar with its number, at the right. Returns
+    // the pad's step (left -1, right 1, cross on a switch 1) and, for a touch on a bar, where on
+    // it (0 to 1) in `touch`.
+    const auto row = [&](int id, const char* label, bool toggle, bool on, float t,
+                         const std::string& text, bool enabled, float& touch) {
+        ImGui::PushID(id);
+        const Card card = CardItem("##row", ImVec2(width, RowHeight));
+        if (focus_first_row && id == 0) {
+            focus_first_row = false;
+            FocusLastItem();
+        }
+        const bool focused = ImGui::GetFocusID() == card.id;
+        const float value_width = toggle ? 56.0f : BarWidth + 14.0f + number_width;
+        const ImRect value_bb(card.bb.Max.x - Pad - value_width, card.bb.Min.y,
+                              card.bb.Max.x - Pad, card.bb.Max.y);
+        int delta = 0;
+        touch = -1.0f;
+        if (enabled) {
+            if (focused &&
+                ImGui::IsNavInputTest(ImGuiNavInput_DpadLeft, ImGuiInputReadMode_Repeat)) {
+                delta = -1;
+            } else if (focused &&
+                       ImGui::IsNavInputTest(ImGuiNavInput_DpadRight, ImGuiInputReadMode_Repeat)) {
+                delta = 1;
+            }
+            if (card.pressed) {
+                const float x = ImGui::GetIO().MousePos.x;
+                if (toggle) {
+                    delta = 1;
+                } else if (!card.by_pad && x >= value_bb.Min.x) {
+                    touch = std::clamp((x - value_bb.Min.x) / BarWidth, 0.0f, 1.0f);
+                }
+            }
+        }
+        if (card.visible) {
+            ImDrawList* const dl = ImGui::GetWindowDrawList();
+            const float alpha = enabled ? 1.0f : 0.4f;
+            const float mid = card.bb.GetCenter().y;
+            dl->AddText(ImVec2(card.bb.Min.x + Pad, mid - ImGui::GetFontSize() * 0.5f),
+                        Colour(palette->Text, alpha), label);
+            if (toggle) {
+                DrawSwitch(dl, value_bb.Max.x, mid, on, alpha);
+            } else {
+                const ImVec2 min(value_bb.Min.x, mid - 4.0f);
+                dl->AddRectFilled(min, ImVec2(min.x + BarWidth, mid + 4.0f),
+                                  Colour(palette->SwitchOff, alpha), 4.0f);
+                dl->AddRectFilled(min, ImVec2(min.x + BarWidth * t, mid + 4.0f),
+                                  Colour(palette->Accent, alpha), 4.0f);
+                dl->AddCircleFilled(ImVec2(min.x + BarWidth * t, mid), 10.0f,
+                                    Colour(palette->Text, alpha), 16);
+                const ImVec2 size = ImGui::CalcTextSize(text.c_str());
+                dl->AddText(ImVec2(value_bb.Max.x - size.x, mid - size.y * 0.5f),
+                            Colour(palette->Text, alpha), text.c_str());
+            }
+        }
+        ImGui::PopID();
+        return delta;
+    };
+
+    float touch = -1.0f;
+    // The stats overlay: the setting all games share (Settings → Display).
+    const bool stats = Config::Global(Config::Option::StatsOverlay) != 0;
+    if (row(0, Tr("Stats overlay"), true, stats, 0.0f, {}, true, touch) != 0) {
+        Config::SetGlobal(Config::Option::StatsOverlay, stats ? 0 : 1);
+    }
+
+    // The brightness in steps of 5%, from the system's lowest (21) to its highest (65536).
+    constexpr int Low = 21, High = 65536;
+    const bool lit = system_brightness >= Low;
+    const int percent =
+        lit ? static_cast<int>(std::lround((system_brightness - Low) * 100.0 / (High - Low))) : 0;
+    int delta = row(1, Tr("Brightness"), false, false, static_cast<float>(percent) / 100.0f,
+                    lit ? fmt::format("{}%", percent) : std::string{"-"}, lit, touch);
+    if (delta != 0 || touch >= 0.0f) {
+        const int target = touch >= 0.0f ? static_cast<int>(std::lround(touch * 20.0f)) * 5
+                                         : std::clamp((percent + 2) / 5 * 5 + 5 * delta, 0, 100);
+        const int set = azaharBrightness(Low + static_cast<int>(std::lround(
+                                                   target * (High - Low) / 100.0)));
+        if (set >= 0) {
+            system_brightness = set;
+        }
+    }
+
+    // The system volume, 0 to 30, as the volume keys step it; none where the sound goes to HDMI
+    // or USB (azaharSystemVolume's AZAHAR_ERR_ROUTE).
+    const int volume = azaharSystemVolume(0);
+    const bool audible = volume >= 0;
+    delta = row(2, Tr("Volume"), false, false,
+                audible ? static_cast<float>(volume) / 30.0f : 0.0f,
+                audible ? fmt::format("{}", volume) : std::string{"-"}, audible, touch);
+    if (delta != 0) {
+        azaharSystemVolume(delta);
+    } else if (touch >= 0.0f) {
+        // One step at a time toward the touch, as the keys step it, until it stops moving (the
+        // AVLS limit, 21, holds it below 30).
+        const int target = static_cast<int>(std::lround(touch * 30.0f));
+        for (int level = volume, i = 0; level != target && i < 30; i++) {
+            const int next = azaharSystemVolume(target > level ? 1 : -1);
+            if (next < 0 || next == level) {
+                break;
+            }
+            level = next;
+        }
+    }
+
+    back |= BackPressed();
+    overlay_focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
+    ImGui::End();
+
+    if (back) {
+        // The stats overlay's setting kept as the settings screen keeps it.
+        Config::Save();
+        state = State::Pause;
+        overlay_focused = false;
+        focus_first_row = true;
+    }
+    return Action::None;
 }
 
 void Ui::OpenPickerDir(std::string dir) {
@@ -6730,6 +6862,9 @@ Ui::Action Ui::Update() {
             break;
         case State::Multiplayer:
             action = DrawMultiplayer();
+            break;
+        case State::System:
+            action = DrawSystem();
             break;
         case State::InstallPicker:
             action = DrawInstallPicker();

@@ -518,6 +518,8 @@ constexpr std::array table{std::to_array<Translation>({
     {"Square: delete", "□ 按钮：删除"},
     {"Startup notice", "启动提示"},
     {"Stats overlay", "性能信息"},
+    {"Brightness", "亮度"},
+    {"Volume", "音量"},
     {"Stretch audio", "音频拉伸"},
     {"Stretch over the display", "拉伸至整个显示屏"},
     {"Swap screens", "交换屏幕"},

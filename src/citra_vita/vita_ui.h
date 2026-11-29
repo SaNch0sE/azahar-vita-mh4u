@@ -186,6 +186,7 @@ private:
         Pause,
         Savestates,
         Multiplayer,
+        System,
         InstallPicker,
         LayoutEditor,
         ControlEditor,
@@ -278,6 +279,9 @@ private:
     Action DrawPauseMenu();
     Action DrawSavestates();
     Action DrawMultiplayer();
+    /// The pause menu's System screen: the stats overlay, the display's brightness and the system
+    /// volume, while the system's own menus sleep under the game.
+    Action DrawSystem();
     /// The Install CIA screen: the memory devices, then a folder's folders and CIA files; a
     /// file's cross installs it (picked_cia, Action::InstallTitle). With picker_folders, the Add
     /// ROM folder screen: folders and the titles in them, square adding the folder shown.
@@ -627,6 +631,9 @@ private:
     static constexpr int KeyboardLayoutName = 5;
     static constexpr int KeyboardControlName = 6;
     int editing_field = -1;
+    /// The display's brightness as azaharBrightness gives it (21 to 65536), read as the System
+    /// screen opens; below 0 when it could not be read.
+    int system_brightness = -1;
     std::string edit_text;
     std::string edit_original;  ///< the text the keyboard opened on
     std::string keyboard_error; ///< why OK did not take the text, under it
