@@ -1977,6 +1977,10 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                     LOG_INFO(Frontend, "savestate: {} slot {} (command) {}",
                              save ? "saving" : "loading", slot, state_watch ? "queued" : "refused");
                 } else if (RunInspectCommand(system, command)) {
+                } else if (command == "menu") {
+                    // The pause menu opened as the PS button opens it, for scripts that test it.
+                    LOG_INFO(Frontend, "menu (command)");
+                    window.OpenPauseMenuSoon();
                 } else if (command == "menu quit") {
                     // As a player quits: the pause menu open a second, then its "Quit game".
                     LOG_INFO(Frontend, "menu quit (command)");
