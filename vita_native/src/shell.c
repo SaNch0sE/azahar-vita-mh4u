@@ -16,6 +16,7 @@
 #include <psp2kern/ctrl.h>
 #include <psp2kern/kernel/syscon.h>
 #include <psp2kern/kernel/threadmgr/event_flags.h>
+#include <psp2kern/power.h>
 #include <psp2kern/registrymgr.h>
 
 // SceAppMgr's builds: the module NID, then where its two functions are and their code prints:
@@ -288,6 +289,27 @@ int azaharSystemVolume(int step) {
     }
     ksceKernelUnlockMutex(sgxd_mutex, 1);
 out:
+    EXIT_SYSCALL(state);
+    return ret;
+}
+
+int azaharBrightness(int level) {
+    uint32_t state;
+    ENTER_SYSCALL(state);
+    int ret;
+    if (level < 0) {
+        int stored = 0;
+        ret = ksceRegMgrGetKeyInt("/CONFIG/DISPLAY", "brightness", &stored);
+        ret = ret < 0 ? ret : stored;
+    } else {
+        // 0 would turn the display off: the system's own lowest is 21.
+        level = level < 21 ? 21 : level > 65536 ? 65536 : level;
+        ret = kscePowerSetDisplayBrightness(level);
+        if (ret >= 0) {
+            ksceRegMgrSetKeyInt("/CONFIG/DISPLAY", "brightness", level);
+            ret = level;
+        }
+    }
     EXIT_SYSCALL(state);
     return ret;
 }

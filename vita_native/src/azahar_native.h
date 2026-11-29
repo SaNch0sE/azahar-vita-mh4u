@@ -374,6 +374,11 @@ int azaharShellCdram(uint32_t *user_va);
 /// output's at 21), or AZAHAR_ERR_ROUTE when the sound goes where SceShell steps nothing either
 /// (HDMI, USB). Version 50.
 int azaharSystemVolume(int step);
+/// The display's brightness, as the system's Settings keep it (/CONFIG/DISPLAY/brightness, 21 to
+/// 65536): `level` < 0 reads it; else it is set at once (kscePowerSetDisplayBrightness), clamped,
+/// and kept in the registry, so the system's menus show it after the game. Returns the level, or
+/// a negative error. Version 103.
+int azaharBrightness(int level);
 /// The volume keys held (SCE_CTRL_VOLUP, SCE_CTRL_VOLDOWN) while the caller holds the GPU
 /// (sgxdTake), read from Syscon every 20 ms (shell.c): out of SceShell's pad data then, they are
 /// in no app's either. Version 63.
@@ -520,7 +525,7 @@ int azaharStrayTest(uint32_t mode);
 /// This module's version, and the first version that can be stopped and unloaded: from it on,
 /// module_stop lets go of everything the module registered or allocated, and refuses while a
 /// process holds any of it, so an update can replace a loaded module without a reboot.
-#define AZAHAR_NATIVE_VERSION 102
+#define AZAHAR_NATIVE_VERSION 103
 #define AZAHAR_NATIVE_UNLOADABLE 67
 int azaharVersion();
 /// This module as a UID of the calling process, for taiStopUnloadKernelModule: taiHEN stops and

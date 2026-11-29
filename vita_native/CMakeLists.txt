@@ -67,6 +67,7 @@ target_link_libraries(azaharnative PRIVATE
     SceRegMgrForDriver_stub
     SceSysconForDriver_stub
     SceUdcdForDriver_stub
+    ScePowerForDriver_stub
 )
 # Deliberately NOT linked: SceProcessmgrForKernel_stub and SceSysmemForKernel_stub. The
 # *ForKernel libraries are re-versioned every firmware - SceProcessmgrForKernel is library
