@@ -225,6 +225,111 @@ void SetupNetwork() {
 /// the power callbacks' and the heap walks'.
 Common::Log::Filter log_filter;
 
+
+/// The cheat files the vpk carries (app0:cheats), merged into the cheats folder's: a title with no
+/// file gets the vpk's; one with a file of its own gets, at its top, each of the vpk's cheats it
+/// does not hold by name, the rest of it kept as it is. A cheat is given once
+/// (cheats/bundled.txt lists those given), so one the player deletes stays deleted. Monster Hunter
+/// XX's: target switching on Select and Hunter Arts button layouts, all off until the player turns
+/// one on in the game's Cheats tab.
+std::string ReadWhole(const std::string& path) {
+    std::string text;
+    const SceUID fd = sceIoOpen(path.c_str(), SCE_O_RDONLY, 0);
+    if (fd < 0) {
+        return text;
+    }
+    char chunk[4096];
+    for (int n; (n = sceIoRead(fd, chunk, sizeof(chunk))) > 0;) {
+        text.append(chunk, static_cast<std::size_t>(n));
+    }
+    sceIoClose(fd);
+    return text;
+}
+
+bool WriteWhole(const std::string& path, const std::string& text) {
+    FileUtil::CreateFullPath(path);
+    const SceUID fd = sceIoOpen(path.c_str(), SCE_O_WRONLY | SCE_O_CREAT | SCE_O_TRUNC, 0666);
+    if (fd < 0) {
+        return false;
+    }
+    const int n = sceIoWrite(fd, text.data(), static_cast<SceSize>(text.size()));
+    sceIoClose(fd);
+    return n == static_cast<int>(text.size());
+}
+
+/// The cheats of a cheat file's text by name ("[name]"), each with its lines up to the next.
+std::vector<std::pair<std::string, std::string>> CheatBlocks(const std::string& text) {
+    std::vector<std::pair<std::string, std::string>> blocks;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        std::size_t end = text.find('\n', at);
+        end = end == std::string::npos ? text.size() : end + 1;
+        std::string line = Common::StripSpaces(text.substr(at, end - at));
+        if (line.size() >= 2 && line.front() == '[' && line.back() == ']') {
+            blocks.emplace_back(line.substr(1, line.size() - 2), std::string{});
+        }
+        if (!blocks.empty()) {
+            blocks.back().second += text.substr(at, end - at);
+        }
+        at = end;
+    }
+    return blocks;
+}
+
+void InstallDefaultCheats() {
+    const std::string dir = FileUtil::GetUserPath(FileUtil::UserPath::CheatsDir);
+    const std::string ledger_path = dir + "bundled.txt";
+    std::string ledger = ReadWhole(ledger_path);
+    bool ledger_changed = false;
+    for (const char* name : {"0004000000197100.txt"}) {
+        const std::string bundled = ReadWhole(std::string("app0:cheats/") + name);
+        if (bundled.empty()) {
+            continue;
+        }
+        const std::string dest = dir + name;
+        const std::string own = ReadWhole(dest);
+        std::vector<std::string> own_names;
+        for (const auto& [cheat, lines] : CheatBlocks(own)) {
+            own_names.push_back(cheat);
+        }
+        std::string added;
+        std::vector<std::string> given;
+        for (const auto& [cheat, lines] : CheatBlocks(bundled)) {
+            const std::string key = fmt::format("{} [{}]\n", name, cheat);
+            if (ledger.find(key) != std::string::npos) {
+                continue;
+            }
+            given.push_back(key);
+            if (std::find(own_names.begin(), own_names.end(), cheat) == own_names.end()) {
+                added += lines;
+                if (added.back() != '\n') {
+                    added += '\n';
+                }
+            }
+        }
+        if (given.empty()) {
+            continue;
+        }
+        if (!added.empty()) {
+            const bool separate = !own.empty() && added.size() >= 2 &&
+                                  added.compare(added.size() - 2, 2, "\n\n") != 0;
+            if (!WriteWhole(dest, added + (separate ? "\n" : "") + own)) {
+                LOG_ERROR(Frontend, "cheats: {} could not be written", dest);
+                continue;
+            }
+            LOG_INFO(Frontend, "cheats: {} of the app's cheats added to {}",
+                     std::count(added.begin(), added.end(), '['), name);
+        }
+        for (const std::string& key : given) {
+            ledger += key;
+        }
+        ledger_changed = true;
+    }
+    if (ledger_changed) {
+        WriteWhole(ledger_path, ledger);
+    }
+}
+
 void SetupLogging() {
     Common::Log::Initialize();
     Common::Log::Filter& filter = log_filter;
@@ -3174,6 +3279,7 @@ int EmulatorMain() {
 
     SetupPaths();
     SetupLogging();
+    InstallDefaultCheats();
     // What the player chose, from the memory card: the values for all games until a title runs.
     // Before the first screen, which takes its theme and language from them.
     Config::Load();

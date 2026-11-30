@@ -245,6 +245,7 @@ vita_create_vpk(citra_vita.vpk ${VITA_TITLEID} citra_vita.self
         ${CMAKE_CURRENT_SOURCE_DIR}/sce_sys/livearea/contents/bg.png sce_sys/livearea/contents/bg.png
         ${CMAKE_CURRENT_SOURCE_DIR}/sce_sys/livearea/contents/startup.png sce_sys/livearea/contents/startup.png
         ${CMAKE_CURRENT_SOURCE_DIR}/sce_sys/livearea/contents/template.xml sce_sys/livearea/contents/template.xml
+        ${CMAKE_CURRENT_SOURCE_DIR}/cheats/0004000000197100.txt cheats/0004000000197100.txt
 )
 # The plugin is made in vita_native/: the vpk waits for it, and for the bubble's eboot.
 add_dependencies(citra_vita.vpk-vpk azaharnative.skprx-self azahar_bubble.self-self)
