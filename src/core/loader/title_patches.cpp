@@ -280,7 +280,7 @@ constexpr std::array title_patches{
                std::span<const PatchWord>{}, nullptr,
                TuningFastShadows | TuningGeometryBatches | TuningPvEffectLighting |
                    TuningKeepMovedPages | TuningParallelGeometry | TuningHudScale |
-                   TuningEvenPacing},
+                   TuningEvenPacing | TuningTexSBias},
     TitlePatch{XenobladeUsa, Translatable("Left eye only"),
                Translatable("The game draws its 3D scene twice, once per eye, even with 3D off. "
                             "Only one picture is shown, so only the left eye's is drawn."),

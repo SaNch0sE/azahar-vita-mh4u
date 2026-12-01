@@ -107,6 +107,12 @@ constexpr uint32_t SaDepthOffset = 3;
 constexpr uint32_t SaClipZSign = 4; // its pair's second SA unused
 constexpr uint32_t SaResidentHead = 6;
 
+// What every texture coordinate's s gains with VsRequest::tex_s_bias (OutputTexcoord): 2^-13, a 32nd
+// of a texel of a 256-wide texture. The SGX interpolates s at a pixel on a primitive's left edge a hair below the edge's own
+// value, where the PICA gives the edge's value: a nearest read there took the texel left of the
+// sprite, the next one's in an atlas (a one-pixel line at the seams of a scaled 2D layout).
+constexpr float TexSBias = 1.0f / 8192.0f;
+
 // The data block: the buffer pointer, then the literals. The ones a compare reads
 // as a scalar sit at even offsets (a test reads the .x of a pair); the odd slots between
 // them are unused.
@@ -118,7 +124,7 @@ enum DataSlot : uint32_t {
     Data127 = 4,     ///< 127.0f
     DataScratch0 = 5,
     DataEpsilon = 6, ///< 1e-6f
-    DataScratch1 = 7,
+    DataSBias = 7,   ///< TexSBias or 0: what OutputTexcoord adds to s (DataEpsilon's .y)
     DataNeg1Eps = 8, ///< -1.00001f
     DataScratch2 = 9,
     DataNeg1 = 10, ///< -1.0f
@@ -2153,7 +2159,13 @@ void VertexEmitter::OutputTexcoord(uint8_t out, Semantic su, Semantic sv) {
     // (SgxdBackend::Untile), so a fragment program reads there; written flipped, a plain read
     // takes the coordinate as it arrives and the pixel PDS program can issue it
     // (FragmentEmitter::SampleTextures).
-    OutputLane(out, 0, su);
+    // With tex_s_bias, s gains TexSBias (DataSBias, the second lane of DataEpsilon's pair: an odd SA
+    // addresses no pair) in the instruction that moves it.
+    if (const auto u = SemanticSrc(su); u && req.tex_s_bias) {
+        e.Vec(VecOp::Add, {Reg::O(out), 0x1}, Src{DataReg(DataEpsilon), YYYY}, *u);
+    } else {
+        OutputLane(out, 0, su);
+    }
     if (const auto v = SemanticSrc(sv)) {
         e.Vec(VecOp::Add, {Reg::O(out), 0x2}, Src{v->reg, v->swz, Mod::Neg}, ConstOne);
     } else {
@@ -2355,7 +2367,8 @@ std::optional<Program> VertexEmitter::Emit(uint32_t& input_regs) {
     program.temp_count = lowered.temp_count;
     program.literals = {
         0u, std::bit_cast<uint32_t>(-128.0f), 0x00010000u, std::bit_cast<uint32_t>(127.0f),
-        0u, std::bit_cast<uint32_t>(1e-6f),   0u,          std::bit_cast<uint32_t>(-1.00001f),
+        0u, std::bit_cast<uint32_t>(1e-6f),   std::bit_cast<uint32_t>(req.tex_s_bias ? TexSBias : 0.0f),
+        std::bit_cast<uint32_t>(-1.00001f),
         0u, std::bit_cast<uint32_t>(-1.0f),   0u,          0x00010001u,
         0u};
     static_assert(DataLiteralCount == 13);

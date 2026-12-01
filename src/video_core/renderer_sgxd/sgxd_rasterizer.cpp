@@ -4618,6 +4618,7 @@ Usse::VsRequest RasterizerSgxd::VertexRequestOf(const Pica::Shader::Generator::P
     request.s16_regs = in.s16_regs;
     request.mode = in.mode;
     request.pv = PvEffectOf(in.pv);
+    request.tex_s_bias = Loader::TitleTuned(Loader::TuningTexSBias);
     return request;
 }
 
@@ -4938,6 +4939,7 @@ Usse::VsRequest RasterizerSgxd::GeometryRequest(const GeometryKey& k, u32 rows, 
     // Both: the draw's trails, side by side (the Parallel geometry option, a trail program).
     request.gs_trails = serial && forced_parallel;
     request.gs_zero_slots = gs_zero_slots;
+    request.tex_s_bias = Loader::TitleTuned(Loader::TuningTexSBias);
     return request;
 }
 
@@ -5055,6 +5057,7 @@ const RasterizerSgxd::VertexProgram& RasterizerSgxd::PassthroughProgramLookup(u3
     }
     std::vector<u32> code;
     Usse::VsRequest request{};
+    request.tex_s_bias = Loader::TitleTuned(Loader::TuningTexSBias);
     request.output_map.fill(16);
     for (u32 reg = 0; reg < 16; reg++) {
         if ((output_mask >> reg) & 1) {

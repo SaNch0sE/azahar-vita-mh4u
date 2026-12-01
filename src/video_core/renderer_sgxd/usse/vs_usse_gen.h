@@ -122,6 +122,9 @@ struct VsRequest {
     bool gs_zero_slots = false;
     /// Per-vertex effect lighting's lights (VsPvEffect), Draw mode only.
     VsPvEffect pv{};
+    /// Every texture coordinate's s gains TexSBias (vs_usse_gen.cpp): the title's
+    /// Loader::TuningTexSBias. Off, the program is as without it.
+    bool tex_s_bias = false;
 };
 
 /// The in-order state block (VsRequest::gs_serial), in float4s: the 16 temporaries, then the emit

@@ -85,6 +85,11 @@ enum TitleTuningBit : u32 {
     /// Parallel geometry on by default for this game (Config's game-only options; any game can turn
     /// it on): where it has been tried.
     TuningParallelGeometry = 1u << 7,
+    /// Every texture coordinate's s a 32nd of a 256-wide texture's texel higher
+    /// (Usse::VsRequest::tex_s_bias): the SGX interpolates s at a pixel on a primitive's left edge
+    /// a hair below the edge's value, and a nearest read there takes the atlas texel left of the
+    /// sprite: one-pixel lines at the seams of a 2D layout drawn at a scale.
+    TuningTexSBias = 1u << 8,
 };
 inline std::atomic<u32> title_tuning{0};
 /// The tuning bits a title's built-in patches ask for (a menu's: the title need not be running).
