@@ -120,10 +120,16 @@ private:
     /// Detects whether the NCCH contains GBA Virtual Console.
     bool IsGbaVirtualConsole(std::span<const u8> code);
 
-    /// Keeps the runs of bytes a code patch changed in .code's read-only segments.
-    void NoteCodePatch(std::span<const u8> original, std::span<const u8> patched, VAddr base);
+    /// The read-only segments' pages: what CodePageHashes hashes and NoteCodePatch keeps.
+    static constexpr std::size_t CodePatchPage = 0x1000;
+    /// A hash of each CodePatchPage of code's first `end` bytes, before a code patch.
+    [[nodiscard]] static std::vector<u64> CodePageHashes(std::span<const u8> code, std::size_t end);
+    /// Keeps the pages a code patch changed in .code's read-only segments (their hashes differ
+    /// from page_hashes'), as patched, in runs of adjacent pages.
+    void NoteCodePatch(std::span<const u64> page_hashes, std::size_t end,
+                       std::span<const u8> patched, VAddr base);
 
-    /// A run of bytes a code patch changed, from the text segment's address.
+    /// A run of pages a code patch changed, from the text segment's address.
     struct CodePatchRun {
         u32 offset;
         std::vector<u8> bytes;

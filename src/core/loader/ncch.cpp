@@ -9,6 +9,7 @@
 #include <fmt/format.h>
 #include "common/file_derived.h"
 #include "common/file_util.h"
+#include "common/hash.h"
 #include "common/host_shared_memory.h"
 #include "common/literals.h"
 #include "common/logging/log.h"
@@ -176,17 +177,19 @@ ResultStatus AppLoader_NCCH::LoadExec(std::shared_ptr<Kernel::Process>& process)
 
         // Apply patches now that the entire codeset (including .bss) has been allocated
         if (!in_place) {
-            // The read-only segments as the title has them: what a patch changes there is put
-            // back after a save state's load (ReapplyCodePatch).
-            const std::vector<u8> original(
-                code.begin(),
-                code.begin() + std::min<std::size_t>(codeset->DataSegment().offset, code.size()));
+            // The read-only segments' pages as the title has them, by hash: the pages a patch
+            // changes are put back after a save state's load (ReapplyCodePatch). Hashes, not a
+            // copy: a copy of the segments (14 MiB for MH4U) beside .code failed on a heap a
+            // title played before had fragmented.
+            const std::size_t read_only_end =
+                std::min<std::size_t>(codeset->DataSegment().offset, code.size());
+            const std::vector<u64> page_hashes = CodePageHashes(code, read_only_end);
             const ResultStatus patch_result = overlay_ncch->ApplyCodePatch(code);
             if (patch_result != ResultStatus::Success &&
                 patch_result != ResultStatus::ErrorNotUsed)
                 return patch_result;
             if (patch_result == ResultStatus::Success) {
-                NoteCodePatch(original, code, codeset->CodeSegment().addr);
+                NoteCodePatch(page_hashes, read_only_end, code, codeset->CodeSegment().addr);
             }
         }
 
@@ -355,27 +358,46 @@ bool AppLoader_NCCH::IsGbaVirtualConsole(std::span<const u8> code) {
     return gbaVcHeader[0] == FileUtil::MakeMagic('.', 'C', 'A', 'A') && gbaVcHeader[1] == 1;
 }
 
-void AppLoader_NCCH::NoteCodePatch(std::span<const u8> original, std::span<const u8> patched,
-                                   VAddr base) {
+std::vector<u64> AppLoader_NCCH::CodePageHashes(std::span<const u8> code, std::size_t end) {
+    std::vector<u64> hashes;
+    hashes.reserve((end + CodePatchPage - 1) / CodePatchPage);
+    for (std::size_t start = 0; start < end; start += CodePatchPage) {
+        const std::size_t size = std::min(CodePatchPage, end - start);
+        hashes.push_back(Common::ComputeHash64(code.data() + start, size));
+    }
+    return hashes;
+}
+
+void AppLoader_NCCH::NoteCodePatch(std::span<const u64> page_hashes, std::size_t end,
+                                   std::span<const u8> patched, VAddr base) {
     code_patch_runs.clear();
     std::size_t bytes = 0;
-    for (std::size_t i = 0; i < original.size();) {
-        if (original[i] == patched[i]) {
-            ++i;
+    end = std::min(end, patched.size());
+    for (std::size_t page = 0; page < page_hashes.size(); page++) {
+        const std::size_t start = page * CodePatchPage;
+        if (start >= end) {
+            break;
+        }
+        const std::size_t size = std::min(CodePatchPage, end - start);
+        if (Common::ComputeHash64(patched.data() + start, size) == page_hashes[page]) {
             continue;
         }
-        std::size_t end = i;
-        while (end < original.size() && original[end] != patched[end]) {
-            ++end;
+        // The whole page as patched: its other bytes are the title's read-only ones, so writing
+        // them back is writing what they hold. Next to the run before, the run grows.
+        if (!code_patch_runs.empty() &&
+            code_patch_runs.back().offset + code_patch_runs.back().bytes.size() == start) {
+            auto& run = code_patch_runs.back().bytes;
+            run.insert(run.end(), patched.begin() + start, patched.begin() + start + size);
+        } else {
+            code_patch_runs.push_back({static_cast<u32>(start),
+                                       std::vector<u8>(patched.begin() + start,
+                                                       patched.begin() + start + size)});
         }
-        code_patch_runs.push_back(
-            {static_cast<u32>(i), std::vector<u8>(patched.begin() + i, patched.begin() + end)});
-        bytes += end - i;
-        i = end;
+        bytes += size;
     }
     code_patch_base = base;
-    LOG_INFO(Loader, "code patch: {} bytes in {} runs of the read-only segments", bytes,
-             code_patch_runs.size());
+    LOG_INFO(Loader, "code patch: {} pages of the read-only segments in {} runs ({} bytes)",
+             bytes / CodePatchPage, code_patch_runs.size(), bytes);
 }
 
 void AppLoader_NCCH::ReapplyCodePatch() {
