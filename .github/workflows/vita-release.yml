@@ -1,0 +1,72 @@
+name: Vita release
+
+# A pushed tag builds both vpks and publishes them as that tag's GitHub release. A tag with a
+# hyphen (0.4.9-beta) is a pre-release. The notes come from docs/releases/<tag>.md when the
+# tagged commit has one, otherwise GitHub writes them from the commits.
+# Run by hand (Actions -> Vita release -> Run workflow), it only builds: the vpks are kept as the
+# run's artifacts and nothing is released.
+on:
+  push:
+    tags: ['*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    # vitasdk nightly-20261128, pinned so a release is not built with whatever SDK is newest.
+    container: vitasdk/vitasdk@sha256:2edf68462f23dbae01484c4c29f0709701c8191b3d23517bdb2a49f9550dd425
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - titleid: AZAHMH4UB
+            app_name: Azahar MH4U
+            vpk: Azahar-MH4U-${{ github.ref_name }}.vpk
+          - titleid: AZAHARPSV
+            app_name: Azahar
+            vpk: Azahar-${{ github.ref_name }}-replaces-Azahar.vpk
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Build
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          tools/ci/vita-release.sh "${{ matrix.titleid }}" "${{ matrix.app_name }}" "out/${{ matrix.vpk }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.titleid }}
+          path: out/${{ matrix.vpk }}
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          args=(--title "Azahar MH4U $TAG" --verify-tag)
+          [[ "$TAG" == *-* ]] && args+=(--prerelease)
+          if [[ -f "docs/releases/$TAG.md" ]]; then
+            args+=(--notes-file "docs/releases/$TAG.md")
+          else
+            args+=(--generate-notes)
+          fi
+          gh release create "$TAG" "${args[@]}" \
+            "out/Azahar-MH4U-$TAG.vpk" "out/Azahar-$TAG-replaces-Azahar.vpk"
