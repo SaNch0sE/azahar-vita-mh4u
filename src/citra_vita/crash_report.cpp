@@ -2002,7 +2002,9 @@ int __wrap_sceClibPrintf(const char* format, ...) {
 // up the calling thread's (__getreent, a costly TLS lookup through SceLibKernel) only to pass it
 // on, and the allocator uses it for its lock,
 // which ignores it (upcall_tls.cpp), and for errno after a failure, which lands in the global one.
-#define MALLOC_REENT _global_impure_ptr
+// _GLOBAL_REENT rather than _global_impure_ptr: newer newlib has no such pointer (it is
+// &_impure_data there), and the macro names the global reent in both.
+#define MALLOC_REENT _GLOBAL_REENT
 
 void __wrap___assert_func(const char* file, int line, const char* func, const char* expr) {
     std::snprintf(assert_text, sizeof(assert_text), "%s:%d %s: assertion \"%s\" failed",
