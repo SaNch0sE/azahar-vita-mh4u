@@ -4508,6 +4508,8 @@ bool Ui::LaunchChecked(const std::string& path, const std::function<void()>& pre
 
 Ui::Action Ui::DrawPauseMenu() {
     Action action = Action::None;
+    // The game list's status bar over the paused frame: the time and the battery.
+    DrawStatusBar(ImGui::GetBackgroundDrawList(), ListLayout::StatusHeight, std::string{});
     const ImVec2 Tile(236.0f, 72.0f);
     // The title line and the lines of two tiles (seven tiles, a diagnostics build's Dump frame
     // the eighth), with the window's padding and spacing.
