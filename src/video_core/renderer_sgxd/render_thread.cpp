@@ -536,6 +536,8 @@ RenderThread::RenderThread(Pica::PicaCore& pica_, Pica::PicaCore& parse_pica_,
     LOG_INFO(Render, "render thread: on Vita core 1, woken by sgxd when a ticket's GPU work is "
                      "done; the command lists parsed on core 0");
 #ifdef VITA_DIAGNOSTICS
+    // A/B: rewritten cached pages open at their write faults only.
+    page_holds.open_rewriters = !SgxdFlag("noeager");
     if (SgxdFlag("perflog")) {
         gpu_sampler = Common::NamedThread{Common::ThreadCfg{"gpu sampler", 16 * 1024},
                                           [this](std::stop_token stop) { SampleGpu(stop); }};
@@ -2857,7 +2859,7 @@ void RenderThread::ApplyPageHolds() {
 
 void RenderThread::ReleasePageHolds() {
     ReleaseParsed();
-    page_holds.Release(reached.load(std::memory_order_acquire));
+    page_holds.Release(reached.load(std::memory_order_acquire), later_pages);
 }
 
 void RenderThread::WaitHeldPage(u32 page, bool write) {

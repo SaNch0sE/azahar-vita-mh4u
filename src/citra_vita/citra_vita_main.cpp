@@ -2789,13 +2789,15 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                              "frame starts, {} early; {} home; {} slots in use; cached "
                              "geometry: {} slots in use, {} pages cleaned at their reads "
                              "(stores past the holds alone {} on {} lines, with another cause "
-                             "{}, flips {}, other {}), {} pages left their versions",
+                             "{}, flips {}, other {}), {} pages left their versions; rewriters "
+                             "opened at once {}, left armed {}",
                              hs.holds.flip_calls, hs.holds.versions, hs.holds.swaps,
                              hs.holds.in_place_read, hs.holds.in_place, hs.holds.frame_remaps,
                              hs.holds.early_remaps, hs.holds.homes, hs.holds.slots_used,
                              hs.holds.cached_slots_used, hs.holds.cleaned_pages,
                              hs.holds.cleaned_past, hs.holds.past_lines, hs.holds.cleaned_past_and,
-                             hs.holds.cleaned_flip, hs.holds.cleaned_other, hs.holds.left_versions);
+                             hs.holds.cleaned_flip, hs.holds.cleaned_other, hs.holds.left_versions,
+                             hs.holds.rewriters_opened, hs.holds.rewriters_left);
                     std::string by_kind;
                     for (u32 k = 0; k < SgxdRenderer::PageHolds::Kinds; k++) {
                         if (hs.fault_kinds[k] != 0) {

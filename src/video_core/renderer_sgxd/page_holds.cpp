@@ -73,6 +73,7 @@ PageHolds::PageHolds(Memory::MemorySystem& memory)
     cached_pool = std::make_unique<Common::HostSharedMemory>(
         CachedPoolSize, "azahar-cached-versions", Common::HostSharedMemory::Placement::OwnBlock);
     versions.resize(fcram_pages);
+    rewrite_left.resize(fcram_pages);
     const u32 count = VersionPoolSize >> PageBits;
     free_slots.reserve(count);
     for (u32 s = count; s-- > 0;) {
@@ -711,9 +712,56 @@ bool PageHolds::OpenPastDisplay(const u8* host, u32 reached, u32 reach) {
     return true;
 }
 
-void PageHolds::Release(u32 reached) {
+void PageHolds::Release(u32 reached, const std::vector<u32>& keep_closed) {
     last_reached = reached;
+    OpenRewriters(reached, keep_closed);
     Flush();
+}
+
+void PageHolds::OpenRewriters(u32 reached, const std::vector<u32>& keep_closed) {
+    if (rewriters.empty() || batch) {
+        return;
+    }
+    bool opened = false;
+    std::size_t kept = 0;
+    for (const u32 p : rewriters) {
+        PageVersion& v = versions[p];
+        if (!v.on || !v.cached) {
+            rewrite_left[p] = 0;
+            continue;
+        }
+        // As Version's write in place would find it: armed by a read that is done, nothing else
+        // live on the page (a GPU write, the render thread's copy, other reads, the display), no
+        // texture, picture or list watch, no parse hold, no HLE write still due.
+        const bool ready =
+            v.armed && applied[p] == ReadOnly && !Live(read_ticket[p], reached) &&
+            !Live(write_ticket[p], reached) && !Live(other_read[p], reached) &&
+            !Live(display_ticket[p], reached) && !Live(other_ticket[p], reached) && !CopyLive(p) &&
+            watched[p] == 0 && picture_watch[p] == 0 && parse_held[p] == 0 && list_kept[p] == 0 &&
+            std::find(keep_closed.begin(), keep_closed.end(), p) == keep_closed.end();
+        if (ready) {
+            if (--rewrite_left[p] == 0) {
+                // This cycle the guest's write faults (Version), which keeps it a rewriter.
+#ifdef VITA_DIAGNOSTICS
+                stats.rewriters_left++;
+#endif
+                continue;
+            }
+            v.armed = false;
+            v.use_frame = frame;
+            Change(p, Unheld);
+            opened = true;
+#ifdef VITA_DIAGNOSTICS
+            stats.rewriters_opened++;
+#endif
+        }
+        rewriters[kept++] = p;
+    }
+    rewriters.resize(kept);
+    if (opened) {
+        // A cached-pool page's next read closes it again (as Version's write in place).
+        seen = {};
+    }
 }
 
 void PageHolds::LetGo(u32 first, u32 count, u32 reached) {
@@ -1018,6 +1066,13 @@ bool PageHolds::Version(u32 page, u32 reached, bool cached) {
         // A cached-pool page's next read closes it again.
         if (v.cached) {
             seen = {};
+            // Written once its reads were done: opened at once from the next cycle on.
+            if (!read && open_rewriters) {
+                if (rewrite_left[page] == 0) {
+                    rewriters.push_back(page);
+                }
+                rewrite_left[page] = RewriteCycles;
+            }
         }
 #ifdef VITA_DIAGNOSTICS
         (read ? stats.in_place_read : stats.in_place)++;

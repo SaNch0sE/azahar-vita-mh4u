@@ -141,7 +141,11 @@ public:
     void EndBatch();
     /// The tickets up to `reached` are done (their pages are let go of at the guest's next
     /// fault on one, Reopen), and the guest's view gets the changes made since (azaharHold).
-    void Release(u32 reached);
+    /// Rewritten cached pages whose reads are done open at once (OpenRewriters), but those in
+    /// `keep_closed` (the HLE's writes still due to them come first).
+    void Release(u32 reached, const std::vector<u32>& keep_closed);
+    /// Off: a rewritten cached page waits for the guest's write fault to open, as before.
+    bool open_rewriters = true;
 
     [[nodiscard]] u32 PageOf(const u8* host) const;
     static constexpr u32 NoPage = ~0u;
@@ -370,6 +374,7 @@ public:
         u32 flip_calls, versions, swaps, in_place_read, in_place, frame_remaps, early_remaps, homes,
             slots_used;
         u32 cached_slots_used, cleaned_pages, left_versions;
+        u32 rewriters_opened, rewriters_left;
         u32 cleaned_past, cleaned_past_and, cleaned_flip, cleaned_other, past_lines;
     };
     Stats TakeStats();
@@ -548,6 +553,15 @@ private:
     std::unique_ptr<Common::HostSharedMemory> cached_pool;
     std::vector<PageVersion> versions;
     std::vector<u32> versioned;
+    /// Cached-pool pages the guest wrote in place once their reads were done (Version), with the
+    /// cycles each opens at once still (OpenRewriters): a game's per-frame vertex buffers, which
+    /// would otherwise take a write fault each frame. Every RewriteCycles-th cycle the page stays
+    /// armed, so that only a page the guest goes on writing (its fault renews it) stays a rewriter:
+    /// an open page counts as written and is cleaned at its next read.
+    static constexpr u8 RewriteCycles = 8;
+    std::vector<u8> rewrite_left;
+    std::vector<u32> rewriters;
+    void OpenRewriters(u32 reached, const std::vector<u32>& keep_closed);
     std::vector<u16> free_slots;
     std::vector<u16> free_cached_slots;
     std::vector<std::pair<u16, u32>> retired_slots;
