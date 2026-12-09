@@ -68,7 +68,8 @@ bool SgxdFlag(const char* name) {
     // the default and the tools numbers stay comparable.
     const std::string_view wanted{name};
     if (wanted == "nostripruns" || wanted == "stripcheck" || wanted == "fullclean" ||
-        wanted == "tracelog" || wanted == "noslowrec") {
+        wanted == "tracelog" || wanted == "noslowrec" ||
+        wanted == "nopresentguard") {
         for (const auto& flag : Flags()) {
             if (flag == wanted) {
                 return true;

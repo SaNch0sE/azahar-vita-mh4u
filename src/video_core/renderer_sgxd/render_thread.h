@@ -840,6 +840,11 @@ private:
     std::array<Pica::FramebufferConfig, 2> second_fb{};
     std::array<Pica::ColorFill, 2> second_fill{};
     void ShowDuePresent();
+    /// The top screen's buffer a present shows.
+    [[nodiscard]] static PAddr TopOf(const std::array<Pica::FramebufferConfig, 2>& fb);
+    /// A guest write to [lo, hi) (a transfer, a fill, a DMA): the held presents whose framebuffers
+    /// it meets are shown before it, oldest first.
+    void ShowPresentsOver(PAddr lo, PAddr hi);
     void ShowPresent(const std::array<Pica::FramebufferConfig, 2>& fb,
                      const std::array<Pica::ColorFill, 2>& fill,
                      Common::ProcessClock::time_point now);

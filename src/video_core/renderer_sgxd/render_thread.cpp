@@ -4447,6 +4447,8 @@ void RenderThread::ShowPresent(const std::array<Pica::FramebufferConfig, 2>& fb,
     SgxdTrace("present", top != trace_top ? 1u : 0u);
     trace_top = top;
 #endif
+    // tracelog: the top screen's buffer each present shows (the guest's buffers in their turn).
+    SgxdTrace("present_at", TopOf(fb));
     renderer.PresentFrame(fb, fill);
     shown_frames.fetch_add(1, std::memory_order_relaxed);
     SgxdTrace("presented");
@@ -4484,6 +4486,48 @@ u32 RenderThread::PaceRefreshes() const {
     // which then presents slower still.
     const s64 us = submit_period.count();
     return EvenlyPaced() && us >= 28000 && us <= 40000 ? 2 : 1;
+}
+
+PAddr RenderThread::TopOf(const std::array<Pica::FramebufferConfig, 2>& fb) {
+    return fb[0].second_fb_active ? fb[0].address_left2 : fb[0].address_left1;
+}
+
+void RenderThread::ShowPresentsOver(PAddr lo, PAddr hi) {
+    static const bool guard = !SgxdFlag("nopresentguard");
+    if (!present_pending || hi <= lo || !guard) {
+        return;
+    }
+    // The bytes a present shows (each screen's left buffer, 400 or 320 columns of `stride`).
+    const auto over = [&](const std::array<Pica::FramebufferConfig, 2>& fb) {
+        for (u32 i = 0; i < 2; i++) {
+            const PAddr at = fb[i].second_fb_active ? fb[i].address_left2 : fb[i].address_left1;
+            const u64 end = u64{at} + u64{fb[i].stride} * (i == 0 ? 400u : 320u);
+            if (at < hi && lo < end) {
+                return true;
+            }
+        }
+        return false;
+    };
+    const bool second = present_second && over(second_fb);
+    if (!second && !over(pending_fb)) {
+        return;
+    }
+    // A held present is drawn from its framebuffer when it is shown: one the guest is about to
+    // write again is shown first, as it is now (and the one before it, in their order), or the
+    // newer picture would go on screen in its place, before the older one held behind it.
+    const auto now = Clock::now();
+    for (u32 n = second ? 2 : 1; n != 0 && present_pending; n--) {
+        const auto fb = pending_fb;
+        const auto fill = pending_fill;
+        present_pending = present_second;
+        if (present_second) {
+            pending_fb = second_fb;
+            pending_fill = second_fill;
+            present_second = false;
+        }
+        SgxdTrace("present_early");
+        ShowPresent(fb, fill, now);
+    }
 }
 
 void RenderThread::ShowDuePresent() {
@@ -4666,6 +4710,7 @@ void RenderThread::RunRecord(const Head& head, const u8* p) {
     case Op::Fill: {
         Pica::MemoryFillConfig config;
         take(config);
+        ShowPresentsOver(config.GetStartAddress(), config.GetEndAddress());
         rasterizer.AccelerateFill(config);
         break;
     }
@@ -4675,6 +4720,18 @@ void RenderThread::RunRecord(const Head& head, const u8* p) {
         take(config);
         // The late skip's dropped transfers are not recorded (RenderThread::LateTransfer).
         const bool display = head.op == Op::DisplayTransfer;
+        if (present_pending) {
+            const PAddr out = config.GetPhysicalOutputAddress();
+            u64 bytes = config.OutputBytes();
+            if (!display) {
+                // Its size in bytes, each output_width's run followed by output_gap's.
+                const u64 run = u64{config.texture_copy.output_width} * 16;
+                const u64 gap = u64{config.texture_copy.output_gap} * 16;
+                const u64 size = config.texture_copy.size & ~0xFu;
+                bytes = run == 0 ? size : size / run * (run + gap) + size % run;
+            }
+            ShowPresentsOver(out, static_cast<PAddr>(std::min<u64>(u64{out} + bytes, 0xFFFFFFFFu)));
+        }
         if (display) {
             rasterizer.AccelerateDisplayTransfer(config);
         } else {
@@ -4685,6 +4742,7 @@ void RenderThread::RunRecord(const Head& head, const u8* p) {
     case Op::Dma: {
         DmaRecord d;
         take(d);
+        ShowPresentsOver(d.dst, d.dst + d.size);
         rasterizer.AccelerateDma(d.src, d.dst, d.size);
         break;
     }
