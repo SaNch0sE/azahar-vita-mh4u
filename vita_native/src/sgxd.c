@@ -1796,45 +1796,88 @@ int sgxdUnmap(uint32_t gpu_va, uint32_t size) {
     return ret;
 }
 
+// Whether [uva, uva + size) is a valid range for `op` over the app's own pages (sgxd_user_page's
+// check): an invalidate of a kernel line would drop the kernel's data.
+static int sgxd_cache_check(uint32_t uva, uint32_t size, uint32_t op) {
+    // An invalidate takes whole 64-byte lines only: a partial one would drop the rest of its line.
+    if (!size || uva + (size - 1) < uva || op < SGXD_CACHE_CLEAN || op > SGXD_CACHE_CLEAN_INVALIDATE ||
+        (op == SGXD_CACHE_INVALIDATE && ((uva | size) & 63u))) {
+        return AZAHAR_ERR_ARG;
+    }
+    for (uint32_t page = uva & ~0xfffu; page - (uva & ~0xfffu) < size + (uva & 0xfffu); page += 0x1000) {
+        if (PAR_FAULTED(sgxd_user_par(page))) {
+            return AZAHAR_ERR_PAGE;
+        }
+    }
+    return 0;
+}
+
+// The operation over a checked range, 16 KiB at a time with interrupts off.
+static void sgxd_cache_do(uint32_t uva, uint32_t size, uint32_t op) {
+    uint32_t at = uva & ~63u;
+    const uint32_t end = uva + size;
+    while (at < end) {
+        const uint32_t n = end - at < 0x4000u ? ((end - at) + 63u) & ~63u : 0x4000u;
+        SceKernelIntrStatus st = ksceKernelCpuSuspendIntr();
+        const uint32_t d = rd_dacr();
+        wr_dacr(dacr_grant_all(d));
+        if (op == SGXD_CACHE_CLEAN) {
+            ksceKernelDcacheCleanRange((void *)(uintptr_t)at, n);
+        } else if (op == SGXD_CACHE_INVALIDATE) {
+            ksceKernelDcacheInvalidateRange((void *)(uintptr_t)at, n);
+        } else {
+            ksceKernelDcacheCleanInvalidateRange((void *)(uintptr_t)at, n);
+        }
+        wr_dacr(d);
+        ksceKernelCpuResumeIntr(st);
+        at += n;
+    }
+}
+
 // By the app's addresses, under the same one-page domain grant as azahar_user_page: the app's
 // pages are No-access to the kernel inside a syscall. 16 KiB at a time with interrupts off.
 int sgxdCacheRange(const void *user_va, uint32_t size, uint32_t op) {
     uint32_t state;
     ENTER_SYSCALL(state);
     const uint32_t uva = (uint32_t)(uintptr_t)user_va;
+    const int ret = sgxd_cache_check(uva, size, op);
+    if (ret == 0) {
+        sgxd_cache_do(uva, size, op);
+    }
+    EXIT_SYSCALL(state);
+    return ret;
+}
+
+// sgxdCacheRange's syscall cost (~16 us, about what 1.5 KiB of a clean costs) once for a list's
+// vertex runs. The runs come in 32 at a time; all are checked before the first is cleaned.
+int sgxdCacheRanges(const SgxdCacheRun *runs, uint32_t count, uint32_t op) {
+    uint32_t state;
+    ENTER_SYSCALL(state);
     int ret = 0;
-    // An invalidate takes whole 64-byte lines only: a partial one would drop the rest of its line.
-    if (!size || uva + (size - 1) < uva || op < SGXD_CACHE_CLEAN || op > SGXD_CACHE_CLEAN_INVALIDATE ||
-        (op == SGXD_CACHE_INVALIDATE && ((uva | size) & 63u))) {
+    SgxdCacheRun part[32];
+    if (count > SGXD_CACHE_RUNS_MAX || (count != 0 && runs == NULL)) {
         ret = AZAHAR_ERR_ARG;
-    } else {
-        // Only memory the app reads itself (sgxd_user_page's check): an invalidate of a kernel
-        // line would drop the kernel's data.
-        for (uint32_t page = uva & ~0xfffu; page - (uva & ~0xfffu) < size + (uva & 0xfffu); page += 0x1000) {
-            if (PAR_FAULTED(sgxd_user_par(page))) {
-                ret = AZAHAR_ERR_PAGE;
+    }
+    for (uint32_t pass = 0; pass < 2 && ret == 0; pass++) {
+        for (uint32_t at = 0; at < count && ret == 0; at += 32) {
+            const uint32_t n = count - at < 32 ? count - at : 32;
+            if (ksceKernelCopyFromUser(part, runs + at, n * sizeof(part[0])) < 0) {
+                ret = AZAHAR_ERR_ARG;
                 break;
             }
-        }
-    }
-    if (ret == 0) {
-        uint32_t at = uva & ~63u;
-        const uint32_t end = uva + size;
-        while (at < end) {
-            const uint32_t n = end - at < 0x4000u ? ((end - at) + 63u) & ~63u : 0x4000u;
-            SceKernelIntrStatus st = ksceKernelCpuSuspendIntr();
-            const uint32_t d = rd_dacr();
-            wr_dacr(dacr_grant_all(d));
-            if (op == SGXD_CACHE_CLEAN) {
-                ksceKernelDcacheCleanRange((void *)(uintptr_t)at, n);
-            } else if (op == SGXD_CACHE_INVALIDATE) {
-                ksceKernelDcacheInvalidateRange((void *)(uintptr_t)at, n);
-            } else {
-                ksceKernelDcacheCleanInvalidateRange((void *)(uintptr_t)at, n);
+            for (uint32_t k = 0; k < n; k++) {
+                if (part[k].size == 0) {
+                    continue;
+                }
+                if (pass == 0) {
+                    ret = sgxd_cache_check(part[k].va, part[k].size, op);
+                    if (ret != 0) {
+                        break;
+                    }
+                } else {
+                    sgxd_cache_do(part[k].va, part[k].size, op);
+                }
             }
-            wr_dacr(d);
-            ksceKernelCpuResumeIntr(st);
-            at += n;
         }
     }
     EXIT_SYSCALL(state);

@@ -151,6 +151,15 @@ int sgxdDump(uint32_t *words, uint32_t count);
 int sgxdMap(uint32_t gpu_va, const void *user_va, uint32_t size, uint32_t flags);
 int sgxdUnmap(uint32_t gpu_va, uint32_t size);
 int sgxdCacheRange(const void *user_va, uint32_t size, uint32_t op);
+// sgxdCacheRanges: sgxdCacheRange over `count` runs in one call (version 105): each run's pages
+// are checked as sgxdCacheRange's, all before any is cleaned; AZAHAR_ERR_PAGE (nothing cleaned)
+// when one is not the app's. A run of size 0 is skipped.
+typedef struct SgxdCacheRun {
+    uint32_t va;
+    uint32_t size;
+} SgxdCacheRun;
+#define SGXD_CACHE_RUNS_MAX 4096u
+int sgxdCacheRanges(const SgxdCacheRun *runs, uint32_t count, uint32_t op);
 
 // Debugging (version 3).
 // sgxdFaultDump: the dump sgxdSubmit took when a poll timed out, in sgxdDump's layout with

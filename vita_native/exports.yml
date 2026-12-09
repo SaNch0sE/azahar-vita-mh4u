@@ -70,3 +70,4 @@ azaharnative:
         - azaharStray: 0x3C1A7E45
         - azaharStrayTest: 0x3C1A7E46
         - azaharBrightness: 0x3C1A7E47
+        - sgxdCacheRanges: 0x3C1A7E48
