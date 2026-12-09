@@ -3,6 +3,9 @@
 // Refer to the license.txt file included.
 
 #include <algorithm>
+#ifdef VITA_DIAGNOSTICS
+#include <psp2/kernel/processmgr.h>
+#endif
 #include <fmt/format.h>
 #include "common/assert.h"
 #include "common/hacks/hack_manager.h"
@@ -179,7 +182,56 @@ void ServiceFrameworkBase::ReportUnimplementedFunction(u32* cmd_buf, const Funct
     cmd_buf[1] = 0;
 }
 
+#ifdef VITA_DIAGNOSTICS
+namespace {
+/// The HLE requests' host time by service and command (perflog `perf: ipc`).
+struct IpcCost {
+    const ServiceFrameworkBase* service{};
+    u32 command{};
+    u32 count{};
+    u64 us{};
+};
+std::array<IpcCost, 64> ipc_costs{};
+} // namespace
+
+std::string TakeIpcCosts() {
+    std::array<IpcCost, 64> costs = std::exchange(ipc_costs, {});
+    std::ranges::sort(costs, [](const IpcCost& a, const IpcCost& b) { return a.us > b.us; });
+    std::string out;
+    for (const IpcCost& c : costs) {
+        if (c.service == nullptr || c.us < 1000) {
+            break;
+        }
+        out += fmt::format(" {}:{:#x} {} {:.1f} ms;", c.service->GetServiceName(), c.command,
+                           c.count, c.us / 1e3);
+    }
+    return out;
+}
+#endif
+
 void ServiceFrameworkBase::HandleSyncRequest(Kernel::HLERequestContext& context) {
+#ifdef VITA_DIAGNOSTICS
+    const u64 ipc_start = sceKernelGetProcessTimeWide();
+    struct IpcTimer {
+        const ServiceFrameworkBase* service;
+        u32 command;
+        u64 start;
+        ~IpcTimer() {
+            const u64 us = sceKernelGetProcessTimeWide() - start;
+            for (IpcCost& c : ipc_costs) {
+                if (c.service == nullptr) {
+                    c.service = service;
+                    c.command = command;
+                }
+                if (c.service == service && c.command == command) {
+                    c.count++;
+                    c.us += us;
+                    return;
+                }
+            }
+        }
+    } ipc_timer{this, context.CommandHeader().command_id.Value(), ipc_start};
+#endif
     auto itr = handlers.find(context.CommandHeader().command_id.Value());
     const FunctionInfoBase* info = itr == handlers.end() ? nullptr : &itr->second;
     if (info == nullptr || info->handler_callback == nullptr) {

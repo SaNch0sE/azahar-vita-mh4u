@@ -3227,8 +3227,12 @@ u64 ARM_VitaNative::UpcallSvc(u32 svc, const std::array<u32, 8>& in) {
     if (svc == 0x14 || svc == 0x24) {
         LeaseMutex(kernel, regs[0]);
     }
+#ifdef VITA_DIAGNOSTICS
+    const u64 svc_start = sceKernelGetProcessTimeWide();
+#endif
     core.svc_context.CallSVCForUpcall(svc);
 #ifdef VITA_DIAGNOSTICS
+    census.upcall_svc_us[svc & 0xff] += sceKernelGetProcessTimeWide() - svc_start;
     upcall_system->GPU().CheckHoldsSent("an svc's upcall");
 #endif
     core.upcall_regs_live = false;
@@ -3667,7 +3671,25 @@ bool ARM_VitaNative::RunSliceOnce(u64 quantum_ns) {
         system.GPU().CheckHoldsSent("a slice");
     }
 #endif
+#ifdef VITA_DIAGNOSTICS
+    const u64 run_start = sceKernelGetProcessTimeWide();
+#endif
     const int ret = azaharRun(&run);
+#ifdef VITA_DIAGNOSTICS
+    // The exit's handling, to every return below: by reason, svc exits by number.
+    struct ExitTimer {
+        u64 start;
+        u32 reason, svc;
+        ~ExitTimer() {
+            const u64 us = sceKernelGetProcessTimeWide() - start;
+            census.exit_us[reason < census.exit_us.size() ? reason : 0] += us;
+            if (reason == AZAHAR_EXIT_SVC) {
+                census.svc_exit_us[svc & 0xff] += us;
+            }
+        }
+    } exit_timer{sceKernelGetProcessTimeWide(), run.reason, run.svc_number};
+    census.run_us += exit_timer.start - run_start;
+#endif
     if (ret < 0) {
         system.SetStatus(System::ResultStatus::ErrorCoreExceptionRaised,
                          (ret == AZAHAR_ERR_STRAY
@@ -3863,7 +3885,14 @@ bool ARM_VitaNative::RunSliceOnce(u64 quantum_ns) {
         // work, opens the page, and the access runs again.
         const u32 status = (run.fsr & 0xFu) | ((run.fsr >> 6) & 0x10u);
         const bool write = (run.fsr & (1u << 11)) != 0;
+#ifdef VITA_DIAGNOSTICS
+        const u64 held_start = sceKernelGetProcessTimeWide();
+        const bool held = status == 0xFu && TakeHeldPage(run.far, write, run.ctx.r[15]);
+        census.held_us += sceKernelGetProcessTimeWide() - held_start;
+        if (held) {
+#else
         if (status == 0xFu && TakeHeldPage(run.far, write, run.ctx.r[15])) {
+#endif
             return !break_flag && !stop_requested;
         }
         if (LumaAliasAccess(write)) {

@@ -32,6 +32,11 @@ class ServerSession;
 
 namespace Service {
 
+#ifdef VITA_DIAGNOSTICS
+/// The HLE requests' host time since the last call, by service and command, most first.
+std::string TakeIpcCosts();
+#endif
+
 namespace SM {
 class ServiceManager;
 }

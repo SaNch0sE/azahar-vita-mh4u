@@ -2507,6 +2507,34 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                         n.fast[AZAHAR_FAST_TICK], n.fast[AZAHAR_FAST_CACHE],
                         n.fast[AZAHAR_FAST_THREAD_ID], n.fast[AZAHAR_FAST_PROCESS_ID],
                         n.fast[AZAHAR_FAST_VFP]);
+                    {
+                        // Host time by where the emulation thread's slices went (diag timers).
+                        const auto top_us = [](const std::array<u64, 256>& us) {
+                            std::array<u32, 256> order;
+                            std::iota(order.begin(), order.end(), 0u);
+                            std::ranges::sort(order, [&](u32 a, u32 b) { return us[a] > us[b]; });
+                            std::string out;
+                            for (u32 k = 0; k < 6 && us[order[k]] >= 1000; k++) {
+                                out += fmt::format(" {:#04x} {:.1f}", order[k], us[order[k]] / 1e3);
+                            }
+                            return out;
+                        };
+                        u64 upcall_us = 0;
+                        for (const u64 us : n.upcall_svc_us) {
+                            upcall_us += us;
+                        }
+                        LOG_INFO(Frontend,
+                                 "perf: slice time: azaharRun {:.1f} ms (upcall handlers {:.1f} "
+                                 "ms:{}); exits: svc {:.1f} ms ({}), fault {:.1f} ms (held pages "
+                                 "{:.1f}), timer {:.1f}, und {:.1f}, pabt {:.1f}",
+                                 n.run_us / 1e3, upcall_us / 1e3, top_us(n.upcall_svc_us),
+                                 n.exit_us[AZAHAR_EXIT_SVC] / 1e3, top_us(n.svc_exit_us),
+                                 n.exit_us[AZAHAR_EXIT_DABT] / 1e3, n.held_us / 1e3,
+                                 n.exit_us[AZAHAR_EXIT_TIMER] / 1e3,
+                                 n.exit_us[AZAHAR_EXIT_UND] / 1e3,
+                                 n.exit_us[AZAHAR_EXIT_PABT] / 1e3);
+                        LOG_INFO(Frontend, "perf: ipc:{}", Service::TakeIpcCosts());
+                    }
                     LOG_INFO(Frontend,
                              "perf: idle loops: {} callers sent to the skip; {} skips, {:.1f} ms "
                              "of guest time skipped",
