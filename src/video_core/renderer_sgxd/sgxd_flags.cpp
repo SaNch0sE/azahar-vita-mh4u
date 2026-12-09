@@ -69,7 +69,7 @@ bool SgxdFlag(const char* name) {
     const std::string_view wanted{name};
     if (wanted == "nostripruns" || wanted == "stripcheck" || wanted == "fullclean" ||
         wanted == "tracelog" || wanted == "noslowrec" ||
-        wanted == "nopresentguard") {
+        wanted == "nopresentguard" || wanted == "nobatchclean") {
         for (const auto& flag : Flags()) {
             if (flag == wanted) {
                 return true;

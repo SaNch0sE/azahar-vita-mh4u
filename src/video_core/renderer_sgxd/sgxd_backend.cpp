@@ -78,6 +78,22 @@ int SgxdCacheRange(const void* cpu, u32 bytes, u32 op, [[maybe_unused]] CacheSit
 #endif
 }
 
+int SgxdCacheRanges(const SgxdCacheRun* runs, u32 count, [[maybe_unused]] u32 bytes, u32 op,
+                    [[maybe_unused]] CacheSite site) {
+#ifndef VITA_DIAGNOSTICS
+    return sgxdCacheRanges(runs, count, op);
+#else
+    const auto start = Common::ProcessClock::now();
+    const int ret = sgxdCacheRanges(runs, count, op);
+    SiteCounters& c = cache_sites[static_cast<u32>(site)];
+    c.us.fetch_add(static_cast<u64>((Common::ProcessClock::now() - start).count()),
+                   std::memory_order_relaxed);
+    c.bytes.fetch_add(bytes, std::memory_order_relaxed);
+    c.calls.fetch_add(count, std::memory_order_relaxed);
+    return ret;
+#endif
+}
+
 void SgxdCacheSkipped([[maybe_unused]] CacheSite site, [[maybe_unused]] u32 bytes) {
 #ifdef VITA_DIAGNOSTICS
     SiteCounters& c = cache_sites[static_cast<u32>(site)];

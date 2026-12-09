@@ -39,6 +39,8 @@ enum class CacheSite : u32 {
 
 /// sgxdCacheRange, timed for `perflog`; every CPU cache operation of the renderer goes here.
 int SgxdCacheRange(const void* cpu, u32 bytes, u32 op, CacheSite site);
+/// sgxdCacheRanges: `count` runs in one call (module version 105), counted as `bytes` in all.
+int SgxdCacheRanges(const SgxdCacheRun* runs, u32 count, u32 bytes, u32 op, CacheSite site);
 /// An operation not needed because the range is uncached for the CPU (guest VRAM, or FCRAM
 /// pages moved to CDRAM): counted for `perflog`, next to the ones done.
 void SgxdCacheSkipped(CacheSite site, u32 bytes);

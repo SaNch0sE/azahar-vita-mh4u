@@ -535,6 +535,8 @@ RenderThread::RenderThread(Pica::PicaCore& pica_, Pica::PicaCore& parse_pica_,
         Common::NamedThread{Common::ThreadCfg{"cmdlist parse", 256 * 1024}, [this] { ParseLoop(); }};
     LOG_INFO(Render, "render thread: on Vita core 1, woken by sgxd when a ticket's GPU work is "
                      "done; the command lists parsed on core 0");
+    // A/B (tools): a module call for each vertex clean run.
+    page_holds.batch_clean = !SgxdFlag("nobatchclean");
 #ifdef VITA_DIAGNOSTICS
     // A/B: rewritten cached pages open at their write faults only.
     page_holds.open_rewriters = !SgxdFlag("noeager");

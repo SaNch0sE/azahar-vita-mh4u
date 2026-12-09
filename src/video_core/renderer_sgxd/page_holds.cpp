@@ -953,7 +953,19 @@ void PageHolds::CleanGeometry(const std::function<bool(PAddr)>& cached) {
     }
     ASSERT_MSG(!batch, "page holds: a vertex or index read inside a batch");
     Flush();
+    // The runs go to the module in one call (sgxdCacheRanges), its syscall's cost once a list;
+    // tools flag nobatchclean: a call a run, as before.
+    clean_runs.clear();
+    clean_run_bytes = 0;
     const auto clean = [&](const u8* host, u32 bytes) {
+        if (batch_clean) {
+            clean_runs.push_back({static_cast<u32>(reinterpret_cast<uintptr_t>(host)), bytes});
+            clean_run_bytes += bytes;
+#ifdef VITA_DIAGNOSTICS
+            stats.cleaned_lines += bytes / CleanLine;
+#endif
+            return;
+        }
         const int r = SgxdCacheRange(host, bytes, SGXD_CACHE_CLEAN, CacheSite::Vertices);
         ASSERT_MSG(r >= 0, "page holds: no clean of {:#010x}+{:#x}: {:#010x}",
                    static_cast<u32>(host - fcram_host) + Memory::FCRAM_PADDR, bytes,
@@ -1025,6 +1037,15 @@ void PageHolds::CleanGeometry(const std::function<bool(PAddr)>& cached) {
         if (run != nullptr) {
             clean(run, run_bytes);
         }
+    }
+    for (std::size_t at = 0; at < clean_runs.size(); at += SGXD_CACHE_RUNS_MAX) {
+        const u32 n = static_cast<u32>(
+            std::min<std::size_t>(SGXD_CACHE_RUNS_MAX, clean_runs.size() - at));
+        const int r = SgxdCacheRanges(clean_runs.data() + at, n, clean_run_bytes, SGXD_CACHE_CLEAN,
+                                      CacheSite::Vertices);
+        ASSERT_MSG(r >= 0, "page holds: no clean of {} runs from {:#010x}: {:#010x}", n,
+                   clean_runs[at].va, static_cast<u32>(r));
+        clean_run_bytes = 0;
     }
 #ifdef VITA_DIAGNOSTICS
     stats.cleaned_pages += static_cast<u32>(to_clean.size());

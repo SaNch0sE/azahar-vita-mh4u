@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 #include "common/common_types.h"
+#include "sgxd.h"
 
 namespace Common {
 class HostSharedMemory;
@@ -59,6 +60,8 @@ public:
     /// `scanprof`: the scan's stage cell (RenderThread's), or none.
     ScanPhaseCell* phase_cell = nullptr;
 #endif
+    /// CleanGeometry's runs in one module call (sgxdCacheRanges); false: a call a run.
+    bool batch_clean = true;
     explicit PageHolds(Memory::MemorySystem& memory);
     ~PageHolds();
 
@@ -488,6 +491,9 @@ private:
     static constexpr u32 MergeGap = 2048;
     using Lines = std::array<u64, 2>;
     std::vector<Lines> clean_lines;
+    /// CleanGeometry's runs, for one sgxdCacheRanges call.
+    std::vector<SgxdCacheRun> clean_runs;
+    u32 clean_run_bytes = 0;
     std::vector<u32> to_clean;
     std::vector<u32> move_ticket;
     void NoteMove(u32 p, u32 ticket) {
