@@ -68,7 +68,7 @@ bool SgxdFlag(const char* name) {
     // the default and the tools numbers stay comparable.
     const std::string_view wanted{name};
     if (wanted == "nostripruns" || wanted == "stripcheck" || wanted == "fullclean" ||
-        wanted == "noslowrec") {
+        wanted == "tracelog" || wanted == "noslowrec") {
         for (const auto& flag : Flags()) {
             if (flag == wanted) {
                 return true;
@@ -84,7 +84,7 @@ bool SgxdFlag(const char* name) {
 }
 
 unsigned SgxdFlagValue(const char* name) {
-#ifdef VITA_DIAGNOSTICS
+#if defined(VITA_DIAGNOSTICS) || defined(VITA_DEBUG_TOOLS)
     const std::string prefix = std::string(name) + '=';
     for (const auto& flag : Flags()) {
         if (flag.rfind(prefix, 0) == 0) {
@@ -123,7 +123,7 @@ std::string SgxdFlagsText() {
     return text;
 }
 
-#ifdef VITA_DIAGNOSTICS
+#if defined(VITA_DIAGNOSTICS) || defined(VITA_DEBUG_TOOLS)
 namespace {
 struct TraceEvent {
     unsigned long long us;
@@ -138,7 +138,9 @@ std::atomic<bool> trace_written{false};
 } // Anonymous namespace
 
 void SgxdTrace(const char* tag, unsigned arg) {
+#ifdef VITA_DIAGNOSTICS
     Vprof::Event(tag, arg);
+#endif
     static const bool on = SgxdFlag("tracelog");
     if (!on || trace_written.load(std::memory_order_relaxed)) {
         return;
@@ -180,12 +182,12 @@ void SgxdTrace(const char* tag, unsigned arg) {
                                       e.tag ? e.tag : "?", e.arg, e.sys);
         text.append(line, static_cast<std::size_t>(std::max(len, 0)));
     }
-    if (std::FILE* f = std::fopen("host0:azahar-trace.txt", "wb")) {
+    if (std::FILE* f = std::fopen("ux0:data/azahar/azahar-trace.txt", "wb")) {
         std::setvbuf(f, nullptr, _IONBF, 0);
         std::fwrite(text.data(), 1, text.size(), f);
         std::fclose(f);
     }
-    LOG_INFO(Render, "tracelog: {} events written to host0:azahar-trace.txt", n);
+    LOG_INFO(Render, "tracelog: {} events written to ux0:data/azahar/azahar-trace.txt", n);
 }
 #endif
 

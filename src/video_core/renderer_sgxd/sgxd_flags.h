@@ -144,7 +144,7 @@ namespace SgxdRenderer {
 
 /// With sgxd_flags `tracelog`, one timeline event: `tag` a string literal, `arg` its detail (an
 /// op kind, an interrupt id). Any thread; nothing in the release build.
-#ifdef VITA_DIAGNOSTICS
+#if defined(VITA_DIAGNOSTICS) || defined(VITA_DEBUG_TOOLS)
 void SgxdTrace(const char* tag, unsigned arg = 0);
 #else
 inline void SgxdTrace(const char*, unsigned = 0) {}
