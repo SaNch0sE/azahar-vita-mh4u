@@ -2534,6 +2534,14 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                                  n.exit_us[AZAHAR_EXIT_UND] / 1e3,
                                  n.exit_us[AZAHAR_EXIT_PABT] / 1e3);
                         LOG_INFO(Frontend, "perf: ipc:{}", Service::TakeIpcCosts());
+                        LOG_INFO(Frontend,
+                                 "perf: held faults by outcome: guard {} ({:.1f} ms), display {} "
+                                 "({:.1f}), hot open {} ({:.1f}), past the holds {} ({:.1f}), "
+                                 "GuestAbort {} ({:.1f}), refused {} ({:.1f})",
+                                 n.held_kind_n[0], n.held_kind_us[0] / 1e3, n.held_kind_n[1],
+                                 n.held_kind_us[1] / 1e3, n.held_kind_n[2], n.held_kind_us[2] / 1e3,
+                                 n.held_kind_n[3], n.held_kind_us[3] / 1e3, n.held_kind_n[4],
+                                 n.held_kind_us[4] / 1e3, n.held_kind_n[5], n.held_kind_us[5] / 1e3);
                     }
                     LOG_INFO(Frontend,
                              "perf: idle loops: {} callers sent to the skip; {} skips, {:.1f} ms "
@@ -2771,14 +2779,15 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                              "waited, {:.1f} ms; {} list pages copied "
                              "for the parse thread, {} waits for a parse ({:.1f} ms), {} copies "
                              "for the render thread's CPU reads ({} bytes)), HLE waits {} "
-                             "({:.1f} ms), HLE writes past the holds {}, onto a version {}",
+                             "({:.1f} ms), HLE writes past the holds {}, onto a version {}; "
+                             "module calls: azaharHold {:.1f} ms, azaharFlip {:.1f} ms",
                              hs.holds.calls, hs.holds.runs, hs.holds.descriptors,
                              hs.holds.held_pages, hs.holds.released_pages, hs.faults,
                              hs.versioned_faults, hs.fault_waits, hs.fault_wait_us / 1e3,
                              hs.parse_copies, hs.parse_waits,
                              hs.parse_wait_us / 1e3, hs.copy_faults, hs.copy_bytes,
                              hs.host_waits, hs.host_wait_us / 1e3, hs.host_past,
-                             hs.host_versions);
+                             hs.host_versions, hs.holds.call_us / 1e3, hs.holds.flip_us / 1e3);
                     // Page versions: azaharFlip's calls, the pages that got a second slot,
                     // the swaps, the writes in place (with queued work reading the guest's slot,
                     // and with none), the remaps at frame starts and before a same-frame use,

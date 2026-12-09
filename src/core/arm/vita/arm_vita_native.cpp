@@ -3888,7 +3888,14 @@ bool ARM_VitaNative::RunSliceOnce(u64 quantum_ns) {
 #ifdef VITA_DIAGNOSTICS
         const u64 held_start = sceKernelGetProcessTimeWide();
         const bool held = status == 0xFu && TakeHeldPage(run.far, write, run.ctx.r[15]);
-        census.held_us += sceKernelGetProcessTimeWide() - held_start;
+        {
+            const u64 held_time = sceKernelGetProcessTimeWide() - held_start;
+            census.held_us += held_time;
+            if (status == 0xFu) {
+                census.held_kind_us[held_kind] += held_time;
+                census.held_kind_n[held_kind]++;
+            }
+        }
         if (held) {
 #else
         if (status == 0xFu && TakeHeldPage(run.far, write, run.ctx.r[15])) {
@@ -4294,9 +4301,11 @@ VitaNativeCensus TakeVitaNativeCensus() {
 #endif
 
 bool ARM_VitaNative::TakeHeldPage(u32 va, bool write, u32 pc) {
+    held_kind = 0;
     if (GuardStore(va, write, pc)) {
         return true;
     }
+    held_kind = 1;
     // A page held for the display alone opens; otherwise an access clear of the bytes the holds
     // protect is made here, the page held still.
     const u8* const host = map->HostAt(va);
@@ -4315,6 +4324,7 @@ bool ARM_VitaNative::TakeHeldPage(u32 va, bool write, u32 pc) {
         hot = &hot_pages[hot_next++ % hot_pages.size()];
         *hot = {va >> 12, 0};
     }
+    held_kind = 2;
     if (hot->accesses >= AccessesPerOpen && host != nullptr) {
         hot->accesses = 0;
         if (system.GPU().GuestOpensHeldPage(host, std::min(AccessReach(pc), 0x1000u - (va & 0xFFFu)),
@@ -4330,6 +4340,7 @@ bool ARM_VitaNative::TakeHeldPage(u32 va, bool write, u32 pc) {
     const bool thumb = (run.ctx.cpsr & 0x20u) != 0;
 #endif
     refused_va = 0;
+    held_kind = 3;
     if (AccessPastHolds(pc, write)) {
         hot->accesses++;
 #ifdef VITA_DIAGNOSTICS
@@ -4344,7 +4355,12 @@ bool ARM_VitaNative::TakeHeldPage(u32 va, bool write, u32 pc) {
     // The A9 reports a multi-word store's first address even when a later word's page faulted.
     const u32 at = refused_va != 0 ? refused_va : va;
     const u8* const refused = map->HostAt(at);
-    return refused != nullptr && system.GPU().GuestAbort(refused, write, pc, at);
+    held_kind = 4;
+    const bool taken = refused != nullptr && system.GPU().GuestAbort(refused, write, pc, at);
+    if (!taken) {
+        held_kind = 5;
+    }
+    return taken;
 }
 
 bool ARM_VitaNative::LumaAliasAccess(bool write) {

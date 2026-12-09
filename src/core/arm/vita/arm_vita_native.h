@@ -128,6 +128,10 @@ struct VitaNativeCensus {
     std::array<u64, 256> svc_exit_us{};               ///< Of the svc exits, by immediate.
     std::array<u64, 256> upcall_svc_us{};             ///< The upcalls' HLE handlers, by svc.
     u64 held_us{};                                    ///< TakeHeldPage's time in the fault exits.
+    /// TakeHeldPage's time and calls by outcome: guard, display page, hot page opened, access made
+    /// past the holds, GuestAbort (version or wait), refused.
+    std::array<u64, 6> held_kind_us{};
+    std::array<u32, 6> held_kind_n{};
     u32 vfp_thunks{}, vfp_svcs{};
     u32 svc_thunks{};
     u32 hold_loads{}, hold_stores{}, hold_opens{};
@@ -298,6 +302,7 @@ private:
     u32 hot_next{};
     /// The part of the access a page's holds refused (AccessPastHolds), 0 for none.
     u32 refused_va{};
+    u32 held_kind{}; ///< TakeHeldPage's outcome, for VitaNativeCensus::held_kind_us
     /// The access TakeForwardedHeldPage let run again after a raced release.
     u32 raced_far{}, raced_pc{};
     /// The most bytes the instruction at `pc` may touch from its faulting address on: 8 for a single

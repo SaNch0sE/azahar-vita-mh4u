@@ -376,6 +376,7 @@ public:
         u32 cached_slots_used, cleaned_pages, left_versions;
         u32 rewriters_opened, rewriters_left;
         u32 cleaned_past, cleaned_past_and, cleaned_flip, cleaned_other, past_lines;
+        u32 call_us, flip_us; ///< the module calls' time (azaharHold, azaharFlip)
     };
     Stats TakeStats();
     /// The kind of the hold an access to the page waits for (WaitFor's ticket): the last

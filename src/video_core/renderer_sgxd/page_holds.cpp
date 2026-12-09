@@ -7,6 +7,7 @@
 #include <bit>
 #include <cstring>
 #include <utility>
+#include <psp2/kernel/processmgr.h>
 #include "azahar_native.h"
 #include "common/assert.h"
 #include "common/host_shared_memory.h"
@@ -1170,7 +1171,13 @@ void PageHolds::Flush() {
     for (std::size_t at = 0; at < flips.size(); at += AZAHAR_FLIP_MAX_RUNS) {
         const u32 n =
             static_cast<u32>(std::min<std::size_t>(AZAHAR_FLIP_MAX_RUNS, flips.size() - at));
+#ifdef VITA_DIAGNOSTICS
+        const u64 flip_start = sceKernelGetProcessTimeWide();
+#endif
         const int r = azaharFlip(reinterpret_cast<const AzaharFlipRun*>(flips.data() + at), n);
+#ifdef VITA_DIAGNOSTICS
+        stats.flip_us += static_cast<u32>(sceKernelGetProcessTimeWide() - flip_start);
+#endif
         ASSERT_MSG(r >= 0, "page holds: azaharFlip of {} pages failed: {:#010x}", n,
                    static_cast<u32>(r));
 #ifdef VITA_DIAGNOSTICS
@@ -1206,7 +1213,13 @@ void PageHolds::Flush() {
     for (std::size_t at = 0; at < calls_runs.size(); at += AZAHAR_HOLD_MAX_RUNS) {
         const u32 n =
             static_cast<u32>(std::min<std::size_t>(AZAHAR_HOLD_MAX_RUNS, calls_runs.size() - at));
+#ifdef VITA_DIAGNOSTICS
+        const u64 call_start = sceKernelGetProcessTimeWide();
+#endif
         const int r = azaharHold(reinterpret_cast<const AzaharHoldRun*>(calls_runs.data() + at), n);
+#ifdef VITA_DIAGNOSTICS
+        stats.call_us += static_cast<u32>(sceKernelGetProcessTimeWide() - call_start);
+#endif
         ASSERT_MSG(r >= 0, "page holds: azaharHold of {} runs failed: {:#010x}", n,
                    static_cast<u32>(r));
 #ifdef VITA_DIAGNOSTICS
