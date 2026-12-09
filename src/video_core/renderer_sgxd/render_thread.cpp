@@ -4729,13 +4729,17 @@ void RenderThread::RunRecord(const Head& head, const u8* p) {
         {
             static Clock::time_point last_seen{}, last_timed{};
             static bool timing = false;
+            // Off with `noslowrec`: its synchronous passes make the frame after a slow one slow
+            // too, which the speed numbers then count.
+            static const bool recorder = !SgxdFlag("noslowrec");
             const auto gap =
                 std::chrono::duration_cast<std::chrono::milliseconds>(now - last_seen).count();
             last_seen = now;
             if (timing) {
                 rasterizer.ToolsTimingEnd();
                 timing = false;
-            } else if (gap > 45 && gap < 400 && now - last_timed > std::chrono::seconds(1)) {
+            } else if (recorder && gap > 45 && gap < 400 &&
+                       now - last_timed > std::chrono::seconds(1)) {
                 rasterizer.ToolsTimingStart(static_cast<u32>(gap));
                 timing = true;
                 last_timed = now;
