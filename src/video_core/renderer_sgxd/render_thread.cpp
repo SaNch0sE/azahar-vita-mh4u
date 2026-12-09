@@ -538,6 +538,7 @@ RenderThread::RenderThread(Pica::PicaCore& pica_, Pica::PicaCore& parse_pica_,
 #ifdef VITA_DIAGNOSTICS
     // A/B: rewritten cached pages open at their write faults only.
     page_holds.open_rewriters = !SgxdFlag("noeager");
+    page_holds.full_clean = SgxdFlag("fullclean");
     if (SgxdFlag("perflog")) {
         gpu_sampler = Common::NamedThread{Common::ThreadCfg{"gpu sampler", 16 * 1024},
                                           [this](std::stop_token stop) { SampleGpu(stop); }};

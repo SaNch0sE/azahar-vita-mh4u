@@ -43,7 +43,7 @@ PageHolds::PageHolds(Memory::MemorySystem& memory)
       read_ticket(fcram_pages),
       copy_ticket(fcram_pages), copy_lo(fcram_pages), copy_hi(fcram_pages), copy_from(fcram_pages),
       read_lo(fcram_pages), read_hi(fcram_pages), other_read(fcram_pages),
-      written(fcram_pages, 1),
+      written(fcram_pages, 1), clean_lines(fcram_pages),
       move_ticket(fcram_pages), write_ticket(pages), write_run(pages),
       write_lo(pages), write_hi(pages), display_ticket(fcram_pages), other_ticket(fcram_pages),
       display_lo(fcram_pages), display_hi(fcram_pages), applied(pages), picture_watch(pages),
@@ -155,6 +155,7 @@ void PageHolds::Change(u32 page, Access access) {
     changed.push_back(page);
     if (access == Unheld && page < fcram_pages) {
         written[page] = 1;
+        clean_lines[page] = {};
 #ifdef VITA_DIAGNOSTICS
         written_by[page] |= ByOpen;
 #endif
@@ -861,6 +862,7 @@ void PageHolds::Flip(u32 page, u16 slot, bool copy) {
     flips.push_back({va | (copy ? AZAHAR_FLIP_COPY : 0u), to});
     // The bytes reach the page the guest goes to through the cache.
     written[page] = 1;
+    clean_lines[page] = {};
 #ifdef VITA_DIAGNOSTICS
     written_by[page] |= ByFlip;
 #endif
@@ -950,20 +952,78 @@ void PageHolds::CleanGeometry(const std::function<bool(PAddr)>& cached) {
     }
     ASSERT_MSG(!batch, "page holds: a vertex or index read inside a batch");
     Flush();
-    for (std::size_t at = 0; at < to_clean.size();) {
-        std::size_t end = at + 1;
-        while (end < to_clean.size() && to_clean[end] == to_clean[end - 1] + 1) {
-            end++;
-        }
-        const u32 bytes = static_cast<u32>(end - at) << PageBits;
-        const int r = SgxdCacheRange(fcram_host + (to_clean[at] << PageBits), bytes,
-                                     SGXD_CACHE_CLEAN, CacheSite::Vertices);
+    const auto clean = [&](const u8* host, u32 bytes) {
+        const int r = SgxdCacheRange(host, bytes, SGXD_CACHE_CLEAN, CacheSite::Vertices);
         ASSERT_MSG(r >= 0, "page holds: no clean of {:#010x}+{:#x}: {:#010x}",
-                   AddressOf(to_clean[at]), bytes, static_cast<u32>(r));
-        at = end;
-    }
-    for (const u32 p : to_clean) {
-        written[p] = 0;
+                   static_cast<u32>(host - fcram_host) + Memory::FCRAM_PADDR, bytes,
+                   static_cast<u32>(r));
+#ifdef VITA_DIAGNOSTICS
+        stats.cleaned_lines += bytes / CleanLine;
+#endif
+    };
+    if (full_clean) {
+        for (std::size_t at = 0; at < to_clean.size();) {
+            std::size_t end = at + 1;
+            while (end < to_clean.size() && to_clean[end] == to_clean[end - 1] + 1) {
+                end++;
+            }
+            clean(fcram_host + (to_clean[at] << PageBits), static_cast<u32>(end - at) << PageBits);
+            at = end;
+        }
+        for (const u32 p : to_clean) {
+            written[p] = 0;
+        }
+    } else {
+        // The lines the page's live reads cover (this list's draws among them) that are not clean
+        // since its last write; near runs, across pages too, in one call.
+        const u8* run = nullptr;
+        u32 run_bytes = 0;
+        for (const u32 p : to_clean) {
+            Lines need{};
+            for (u32 k = 0; k < 2; k++) {
+                if (read_hi[p][k] == 0) {
+                    continue;
+                }
+                for (u32 line = read_lo[p][k] / CleanLine;
+                     line < LinesPerPage && line * CleanLine < read_hi[p][k]; line++) {
+                    need[line / 64] |= u64{1} << (line % 64);
+                }
+            }
+            need[0] &= ~clean_lines[p][0];
+            need[1] &= ~clean_lines[p][1];
+            clean_lines[p][0] |= need[0];
+            clean_lines[p][1] |= need[1];
+            if (clean_lines[p][0] == ~u64{0} && clean_lines[p][1] == ~u64{0}) {
+                written[p] = 0;
+            }
+            const u8* const page_host = fcram_host + (p << PageBits);
+            for (u32 line = 0; line < LinesPerPage;) {
+                if (((need[line / 64] >> (line % 64)) & 1) == 0) {
+                    line++;
+                    continue;
+                }
+                u32 end = line + 1;
+                while (end < LinesPerPage && ((need[end / 64] >> (end % 64)) & 1) != 0) {
+                    end++;
+                }
+                const u8* const at = page_host + line * CleanLine;
+                // A call costs about what 2 KiB more of a clean does (slot 1: ~18 us a call,
+                // ~7.7 us a KiB): runs that near go in one, the lines between cleaned with them.
+                if (run != nullptr && at - (run + run_bytes) <= static_cast<std::ptrdiff_t>(MergeGap)) {
+                    run_bytes = static_cast<u32>(at - run) + (end - line) * CleanLine;
+                } else {
+                    if (run != nullptr) {
+                        clean(run, run_bytes);
+                    }
+                    run = at;
+                    run_bytes = (end - line) * CleanLine;
+                }
+                line = end;
+            }
+        }
+        if (run != nullptr) {
+            clean(run, run_bytes);
+        }
     }
 #ifdef VITA_DIAGNOSTICS
     stats.cleaned_pages += static_cast<u32>(to_clean.size());

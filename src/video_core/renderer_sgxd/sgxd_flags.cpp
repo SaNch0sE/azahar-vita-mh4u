@@ -67,7 +67,7 @@ bool SgxdFlag(const char* name) {
     // Tools builds measure speed: only the A/B switches their runs need, so every other flag keeps
     // the default and the tools numbers stay comparable.
     const std::string_view wanted{name};
-    if (wanted == "nostripruns" || wanted == "stripcheck") {
+    if (wanted == "nostripruns" || wanted == "stripcheck" || wanted == "fullclean") {
         for (const auto& flag : Flags()) {
             if (flag == wanted) {
                 return true;

@@ -146,6 +146,8 @@ public:
     void Release(u32 reached, const std::vector<u32>& keep_closed);
     /// Off: a rewritten cached page waits for the guest's write fault to open, as before.
     bool open_rewriters = true;
+    /// Off: CleanGeometry cleans a written page whole, as before, not the lines its reads cover.
+    bool full_clean = false;
 
     [[nodiscard]] u32 PageOf(const u8* host) const;
     static constexpr u32 NoPage = ~0u;
@@ -206,9 +208,18 @@ public:
     /// is queued: it reads them as they are (the page the GPU's MMU names then may no longer be
     /// the one the app's view shows).
     void CleanGeometry(const std::function<bool(PAddr)>& cached);
-    void WrittenPast(u32 page, [[maybe_unused]] const u8* host, [[maybe_unused]] u32 bytes) {
+    void WrittenPast(u32 page, const u8* host, u32 bytes) {
         if (page < fcram_pages) {
             written[page] = 1;
+            // Only its lines are no longer clean (a store past the holds misses the live reads').
+            const u32 at = static_cast<u32>(host - fcram_host) - (page << 12);
+            if (bytes == 0 || at + bytes > 0x1000) {
+                clean_lines[page] = {};
+            } else {
+                for (u32 line = at / CleanLine; line <= (at + bytes - 1) / CleanLine; line++) {
+                    clean_lines[page][line / 64] &= ~(u64{1} << (line % 64));
+                }
+            }
 #ifdef VITA_DIAGNOSTICS
             NotePast(page, host, bytes);
 #endif
@@ -377,6 +388,7 @@ public:
         u32 rewriters_opened, rewriters_left;
         u32 cleaned_past, cleaned_past_and, cleaned_flip, cleaned_other, past_lines;
         u32 call_us, flip_us; ///< the module calls' time (azaharHold, azaharFlip)
+        u32 cleaned_lines;    ///< 32-byte lines CleanGeometry cleaned
     };
     Stats TakeStats();
     /// The kind of the hold an access to the page waits for (WaitFor's ticket): the last
@@ -463,6 +475,13 @@ private:
     /// since the guest's view opened to writes, a store went past the holds or the view moved
     /// to another slot. CleanGeometry clears it.
     std::vector<u8> written;
+    /// Every FCRAM page: its 32-byte lines cleaned since its last write (written stays set until
+    /// all are: a later read may cover lines this one did not).
+    static constexpr u32 CleanLine = 32;
+    static constexpr u32 LinesPerPage = 0x1000 / CleanLine;
+    static constexpr u32 MergeGap = 2048;
+    using Lines = std::array<u64, 2>;
+    std::vector<Lines> clean_lines;
     std::vector<u32> to_clean;
     std::vector<u32> move_ticket;
     void NoteMove(u32 p, u32 ticket) {
