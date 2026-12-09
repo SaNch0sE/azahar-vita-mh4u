@@ -947,6 +947,33 @@ void PageHolds::AllWritten() {
     seen = {};
 }
 
+// Lines [a, b) of a page's line mask set.
+void PageHolds::SetLines(Lines& m, u32 a, u32 b) {
+    for (u32 w = 0; w < 2; w++) {
+        const u32 lo = std::max(a, w * 64);
+        const u32 hi = std::min(b, w * 64 + 64);
+        if (lo < hi) {
+            const u32 n = hi - lo;
+            const u64 bits = n == 64 ? ~u64{0} : (u64{1} << n) - 1;
+            m[w] |= bits << (lo - w * 64);
+        }
+    }
+}
+
+// The first line at or past `from` set (`set`) or clear in the mask, LinesPerPage for none.
+u32 PageHolds::NextLine(const Lines& m, u32 from, bool set) {
+    for (u32 w = from / 64; w < 2; w++) {
+        u64 x = set ? m[w] : ~m[w];
+        if (w == from / 64) {
+            x &= ~u64{0} << (from % 64);
+        }
+        if (x != 0) {
+            return w * 64 + static_cast<u32>(std::countr_zero(x));
+        }
+    }
+    return LinesPerPage;
+}
+
 void PageHolds::CleanGeometry(const std::function<bool(PAddr)>& cached) {
     if (to_clean.empty()) {
         return;
@@ -1002,6 +1029,9 @@ void PageHolds::CleanGeometry(const std::function<bool(PAddr)>& cached) {
     } else {
         // The lines the page's live reads cover (this list's draws among them) that are not clean
         // since its last write; near runs, across pages too, in one call.
+#ifdef VITA_DIAGNOSTICS
+        const auto loop_start = std::chrono::steady_clock::now();
+#endif
         const u8* run = nullptr;
         u32 run_bytes = 0;
         for (const u32 p : to_clean) {
@@ -1010,9 +1040,17 @@ void PageHolds::CleanGeometry(const std::function<bool(PAddr)>& cached) {
                 if (read_hi[p][k] == 0) {
                     continue;
                 }
-                for (u32 line = read_lo[p][k] / CleanLine;
-                     line < LinesPerPage && line * CleanLine < read_hi[p][k]; line++) {
-                    need[line / 64] |= u64{1} << (line % 64);
+                if (old_clean_loop) {
+                    for (u32 line = read_lo[p][k] / CleanLine;
+                         line < LinesPerPage && line * CleanLine < read_hi[p][k]; line++) {
+                        need[line / 64] |= u64{1} << (line % 64);
+                    }
+                    continue;
+                }
+                const u32 a = read_lo[p][k] / CleanLine;
+                const u32 b = std::min<u32>((read_hi[p][k] + CleanLine - 1) / CleanLine, LinesPerPage);
+                if (a < b) {
+                    SetLines(need, a, b);
                 }
             }
             need[0] &= ~clean_lines[p][0];
@@ -1023,15 +1061,19 @@ void PageHolds::CleanGeometry(const std::function<bool(PAddr)>& cached) {
                 written[p] = 0;
             }
             const u8* const page_host = fcram_host + (p << PageBits);
-            for (u32 line = 0; line < LinesPerPage;) {
-                if (((need[line / 64] >> (line % 64)) & 1) == 0) {
-                    line++;
-                    continue;
+            // Run by run: the next line to clean, then the next one not to (count-trailing-zeros), not
+            // line by line (tools flag oldcleanloop: line by line, ~7 us a page in slot 1).
+            const auto next = [&](u32 from, bool set) {
+                if (!old_clean_loop) {
+                    return NextLine(need, from, set);
                 }
-                u32 end = line + 1;
-                while (end < LinesPerPage && ((need[end / 64] >> (end % 64)) & 1) != 0) {
-                    end++;
+                while (from < LinesPerPage && (((need[from / 64] >> (from % 64)) & 1) != 0) != set) {
+                    from++;
                 }
+                return from;
+            };
+            for (u32 line = next(0, true); line < LinesPerPage;) {
+                const u32 end = next(line, false);
                 const u8* const at = page_host + line * CleanLine;
                 // A call costs about what 2 KiB more of a clean does (slot 1: ~18 us a call,
                 // ~7.7 us a KiB): runs that near go in one, the lines between cleaned with them.
@@ -1045,12 +1087,17 @@ void PageHolds::CleanGeometry(const std::function<bool(PAddr)>& cached) {
                     run = at;
                     run_bytes = (end - line) * CleanLine;
                 }
-                line = end;
+                line = end < LinesPerPage ? next(end, true) : LinesPerPage;
             }
         }
         if (run != nullptr) {
             clean(run, run_bytes);
         }
+#ifdef VITA_DIAGNOSTICS
+        SCAN_COUNT(11, std::chrono::duration_cast<std::chrono::microseconds>(
+                           std::chrono::steady_clock::now() - loop_start)
+                           .count());
+#endif
     }
     for (std::size_t at = 0; at < clean_runs.size(); at += SGXD_CACHE_RUNS_MAX) {
         const u32 n = static_cast<u32>(

@@ -65,6 +65,8 @@ public:
     /// With batch_clean: runs this near are joined (a run costs little more than its bytes in one
     /// module call). Tools flag cleangap2k: 2 KiB, as a call a run joins them.
     u32 batch_merge_gap = 0;
+    /// Tools flag oldcleanloop: CleanGeometry's lines walked one by one, as before.
+    bool old_clean_loop = false;
     explicit PageHolds(Memory::MemorySystem& memory);
     ~PageHolds();
 
@@ -496,6 +498,8 @@ private:
     static constexpr u32 LinesPerPage = 0x1000 / CleanLine;
     static constexpr u32 MergeGap = 2048;
     using Lines = std::array<u64, 2>;
+    static void SetLines(Lines& m, u32 a, u32 b);
+    [[nodiscard]] static u32 NextLine(const Lines& m, u32 from, bool set);
     std::vector<Lines> clean_lines;
     /// CleanGeometry's runs, for one sgxdCacheRanges call.
     std::vector<SgxdCacheRun> clean_runs;

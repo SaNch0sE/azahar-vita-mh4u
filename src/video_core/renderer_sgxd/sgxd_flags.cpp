@@ -70,7 +70,7 @@ bool SgxdFlag(const char* name) {
     if (wanted == "nostripruns" || wanted == "stripcheck" || wanted == "fullclean" ||
         wanted == "tracelog" || wanted == "noslowrec" ||
         wanted == "nopresentguard" || wanted == "nobatchclean" ||
-        wanted == "cleangap2k") {
+        wanted == "cleangap2k" || wanted == "oldcleanloop") {
         for (const auto& flag : Flags()) {
             if (flag == wanted) {
                 return true;

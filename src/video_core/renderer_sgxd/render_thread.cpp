@@ -538,6 +538,7 @@ RenderThread::RenderThread(Pica::PicaCore& pica_, Pica::PicaCore& parse_pica_,
     // A/B (tools): a module call for each vertex clean run.
     page_holds.batch_clean = !SgxdFlag("nobatchclean");
     page_holds.batch_merge_gap = SgxdFlag("cleangap2k") ? 2048u : 0u;
+    page_holds.old_clean_loop = SgxdFlag("oldcleanloop");
 #ifdef VITA_DIAGNOSTICS
     // A/B: rewritten cached pages open at their write faults only.
     page_holds.open_rewriters = !SgxdFlag("noeager");
@@ -567,7 +568,7 @@ void RenderThread::SampleScan(std::stop_token stop) {
         "clean filter", "clean call"};
     static constexpr const char* count_names[] = {
         "reads", "reads seen", "read pages", "watches", "watches seen", "fb lookups",
-        "resource lookups", "draws", "clean pages in", "clean pages kept", "clean runs"};
+        "resource lookups", "draws", "clean pages in", "clean pages kept", "clean runs", "clean loop us"};
     std::array<u32, std::size(names)> counts{};
     u32 total = 0;
     auto since = Clock::now();
