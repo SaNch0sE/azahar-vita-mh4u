@@ -1003,6 +1003,11 @@ private:
     std::array<std::atomic<u32>, GpuLabels> gpu_3d_by{};
     std::array<std::atomic<u32>, GpuLabels> gpu_ta_by{};
     Common::NamedThread gpu_sampler;
+    /// `scanprof`: where the emulation thread's command-list scan is (scan_phase), sampled.
+    Common::NamedThread scan_sampler;
+    ScanPhaseCell phase_storage;
+    ScanPhaseCell* phase_cell = nullptr;
+    void SampleScan(std::stop_token stop);
 #endif
 
     void SleepDone(EmuWait kind);

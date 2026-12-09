@@ -150,6 +150,39 @@ void SgxdTrace(const char* tag, unsigned arg = 0);
 inline void SgxdTrace(const char*, unsigned = 0) {}
 #endif
 
+/// With sgxd_flags `scanprof`: the emulation thread's stage in a command list's scan, stored in a
+/// cell the sampler reads (a member of the scanning object, `phase_cell`). Nothing in other builds.
+#ifdef VITA_DIAGNOSTICS
+struct ScanPhaseCell {
+    unsigned char phase = 0;
+};
+struct ScanPhaseMark {
+    ScanPhaseMark(ScanPhaseCell* c, unsigned char p) : cell{c} {
+        if (cell != nullptr) {
+            prev = __atomic_load_n(&cell->phase, __ATOMIC_RELAXED);
+            __atomic_store_n(&cell->phase, p, __ATOMIC_RELAXED);
+        }
+    }
+    ~ScanPhaseMark() {
+        if (cell != nullptr) {
+            __atomic_store_n(&cell->phase, prev, __ATOMIC_RELAXED);
+        }
+    }
+    ScanPhaseMark(const ScanPhaseMark&) = delete;
+    ScanPhaseMark& operator=(const ScanPhaseMark&) = delete;
+    ScanPhaseCell* cell;
+    unsigned char prev = 0;
+};
+#define SGXD_PHASE_CAT2(a, b) a##b
+#define SGXD_PHASE_CAT(a, b) SGXD_PHASE_CAT2(a, b)
+#define SCAN_PHASE(p)                                                                              \
+    const ::SgxdRenderer::ScanPhaseMark SGXD_PHASE_CAT(scan_phase_mark_, __LINE__) {               \
+        phase_cell, p                                                                              \
+    }
+#else
+#define SCAN_PHASE(p) ((void)0)
+#endif
+
 /// A span's two tracelog events: `begin` now (with `arg`), `end` when it goes.
 struct TraceSpan {
     TraceSpan(const char* begin, const char* end_, unsigned arg = 0) : end{end_} {

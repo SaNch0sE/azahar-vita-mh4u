@@ -543,8 +543,47 @@ RenderThread::RenderThread(Pica::PicaCore& pica_, Pica::PicaCore& parse_pica_,
         gpu_sampler = Common::NamedThread{Common::ThreadCfg{"gpu sampler", 16 * 1024},
                                           [this](std::stop_token stop) { SampleGpu(stop); }};
     }
+    if (SgxdFlag("scanprof")) {
+        phase_cell = &phase_storage;
+        page_holds.phase_cell = &phase_storage;
+        scan_sampler = Common::NamedThread{Common::ThreadCfg{"scan sampler", 16 * 1024},
+                                           [this](std::stop_token stop) { SampleScan(stop); }};
+    }
 #endif
 }
+
+#ifdef VITA_DIAGNOSTICS
+void RenderThread::SampleScan(std::stop_token stop) {
+    Common::SetCurrentThreadRole(Common::ThreadRole::Other);
+    // Each second: the share of samples at each stage, as ms of that second.
+    static constexpr const char* names[] = {
+        "outside",  "PICA writes", "late check", "texture ranges", "texture holds",
+        "fb holds", "vertex holds", "index min/max", "put draw", "cleans",
+        "after scan", "flush draws", "module calls", "list call"};
+    std::array<u32, std::size(names)> counts{};
+    u32 total = 0;
+    auto since = Clock::now();
+    while (!stop.stop_requested()) {
+        sceKernelDelayThread(100);
+        const u32 p = __atomic_load_n(&phase_storage.phase, __ATOMIC_RELAXED);
+        counts[p < counts.size() ? p : 0]++;
+        total++;
+        const auto now = Clock::now();
+        if (now - since >= std::chrono::seconds(1)) {
+            const double ms =
+                std::chrono::duration<double, std::milli>(now - since).count() / std::max(total, 1u);
+            std::string line;
+            for (u32 k = 1; k < counts.size(); k++) {
+                line += fmt::format("{}{} {:.1f}", k == 1 ? "" : ", ", names[k], counts[k] * ms);
+            }
+            LOG_INFO(Render, "perf: scan profile ({} samples): {}", total, line);
+            counts = {};
+            total = 0;
+            since = now;
+        }
+    }
+}
+#endif
 
 #ifdef VITA_DIAGNOSTICS
 void RenderThread::SampleGpu(std::stop_token stop) {
@@ -1697,6 +1736,7 @@ void RenderThread::HoldDraw(const DrawTextures& textures, u32 count, bool vertic
         return;
     }
     const auto& regs = pica.regs.internal;
+    SCAN_PHASE(4);
     for (u32 i = 0; i < count; i++) {
         if (InResource(textures[i].addr, textures[i].bytes)) {
 #ifdef VITA_DIAGNOSTICS
@@ -1710,6 +1750,11 @@ void RenderThread::HoldDraw(const DrawTextures& textures, u32 count, bool vertic
         // Watched until the guest writes them, which marks the textures over them.
         page_holds.Watch(textures[i].addr, textures[i].bytes);
     }
+#ifdef VITA_DIAGNOSTICS
+    if (phase_cell != nullptr) {
+        __atomic_store_n(&phase_cell->phase, 5, __ATOMIC_RELAXED);
+    }
+#endif
     const auto& fb = regs.framebuffer.framebuffer;
     const auto& om = regs.framebuffer.output_merger;
     const u32 pixels = fb.GetWidth() * fb.GetHeight();
@@ -1747,6 +1792,7 @@ void RenderThread::HoldDraw(const DrawTextures& textures, u32 count, bool vertic
         }
     }
     if (vertices) {
+        SCAN_PHASE(6);
         HoldVertices(is_indexed);
     }
 }
@@ -1847,6 +1893,7 @@ void RenderThread::HoldVertices(bool is_indexed) {
 #ifdef VITA_DIAGNOSTICS
                 const auto scan_start = Clock::now();
 #endif
+                SCAN_PHASE(7);
                 std::tie(a, b) = Common::FindMinMax(
                     std::span<const u16>{reinterpret_cast<const u16*>(indices), count});
 #ifdef VITA_DIAGNOSTICS
@@ -1906,6 +1953,7 @@ bool RenderThread::SubmitCmdList(PAddr addr, u32 size, bool may_leave_out, std::
     // A list of no draws runs. The scan's records and the list go out together.
     const PublishTogether together{*this};
     const TraceSpan span{"scan", "scan_end"};
+    SCAN_PHASE(13);
     scan_draws.clear();
     scan_draw_count = 0;
     scan_first = {};
@@ -1921,7 +1969,10 @@ bool RenderThread::SubmitCmdList(PAddr addr, u32 size, bool may_leave_out, std::
     if (may_leave_out) {
         pica.MarkList();
     }
-    pica.ProcessCmdList<Pica::CmdListMode::Scan>(addr, size);
+    {
+        SCAN_PHASE(1);
+        pica.ProcessCmdList<Pica::CmdListMode::Scan>(addr, size);
+    }
     scan_irqs = nullptr;
     if (scan_left_out) {
         DEBUG_ASSERT(scan_draws.empty());
@@ -1930,7 +1981,10 @@ bool RenderThread::SubmitCmdList(PAddr addr, u32 size, bool may_leave_out, std::
         pica.SkipCmdList();
         return true;
     }
-    FlushScanDraws();
+    {
+        SCAN_PHASE(11);
+        FlushScanDraws();
+    }
 #ifdef VITA_DIAGNOSTICS
     {
         scan_us.fetch_add(Since(scan_start), std::memory_order_relaxed);
@@ -1951,9 +2005,11 @@ bool RenderThread::SubmitCmdList(PAddr addr, u32 size, bool may_leave_out, std::
     // The draws' vertex and index pages the guest wrote: out of the CPU's cache before the list is
     // the render thread's.
     if (page_holds_on) {
+        SCAN_PHASE(9);
         page_holds.CleanGeometry(
             [this](PAddr page) { return renderer.WouldMakeUncached(page, 0x1000); });
     }
+    SCAN_PHASE(10);
     const u32 seq = ++list_seq;
     // The words the parse reads in place: until it has copied them, a guest write to their pages takes
     // a copy for it (ParseFault).
@@ -2215,13 +2271,22 @@ void RenderThread::ScanDraw(bool is_indexed) {
         return;
     }
     ListDraw d{};
-    if (LateDraw(d, pica.regs.internal.pipeline.num_vertices)) {
+    bool late;
+    {
+        SCAN_PHASE(2);
+        late = LateDraw(d, pica.regs.internal.pipeline.num_vertices);
+    }
+    if (late) {
         PutScanDraw(d, nullptr);
         return;
     }
     // The textures' pages are held here; the render thread moves them to CDRAM at the untile.
     DrawTextures textures;
-    const u32 count = TextureRanges(pica.regs.internal, textures);
+    u32 count;
+    {
+        SCAN_PHASE(3);
+        count = TextureRanges(pica.regs.internal, textures);
+    }
     HoldDraw(textures, count, true, is_indexed);
     d.indices = std::exchange(draw_indices, DrawIndexRange{});
     const auto& pipeline = pica.regs.internal.pipeline;
@@ -2282,6 +2347,7 @@ void RenderThread::ScanIrq(u64 delay_ns) {
 }
 
 void RenderThread::PutScanDraw(const ListDraw& d, const u8* gs) {
+    SCAN_PHASE(8);
     const std::size_t at = scan_draws.size();
     const u32 gs_room = (d.gs_bytes + 7) & ~7u;
     scan_draws.resize(at + sizeof(d) + gs_room);

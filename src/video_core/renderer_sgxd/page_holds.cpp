@@ -15,6 +15,7 @@
 #include "core/memory.h"
 #include "sgxd.h"
 #include "video_core/renderer_sgxd/page_holds.h"
+#include "video_core/renderer_sgxd/sgxd_flags.h"
 #include "video_core/renderer_sgxd/sgxd_backend.h"
 
 namespace SgxdRenderer {
@@ -1228,6 +1229,7 @@ void PageHolds::Flush() {
     if (batch) {
         return;
     }
+    SCAN_PHASE(12);
     for (std::size_t at = 0; at < flips.size(); at += AZAHAR_FLIP_MAX_RUNS) {
         const u32 n =
             static_cast<u32>(std::min<std::size_t>(AZAHAR_FLIP_MAX_RUNS, flips.size() - at));

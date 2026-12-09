@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include "video_core/renderer_sgxd/sgxd_flags.h"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -53,6 +55,10 @@ namespace SgxdRenderer {
  */
 class PageHolds {
 public:
+#ifdef VITA_DIAGNOSTICS
+    /// `scanprof`: the scan's stage cell (RenderThread's), or none.
+    ScanPhaseCell* phase_cell = nullptr;
+#endif
     explicit PageHolds(Memory::MemorySystem& memory);
     ~PageHolds();
 
