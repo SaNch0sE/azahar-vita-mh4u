@@ -1006,6 +1006,15 @@ private:
     /// `scanprof`: where the emulation thread's command-list scan is (scan_phase), sampled.
     Common::NamedThread scan_sampler;
     ScanPhaseCell phase_storage;
+    struct PastPage {
+        u32 count = 0;
+        u32 lo = 0x1000;
+        u32 hi = 0;
+        bool pictured = false;
+        bool watched = false;
+    };
+    std::mutex past_lock;
+    std::unordered_map<u32, PastPage> past_pages;
     ScanPhaseCell* phase_cell = nullptr;
     void SampleScan(std::stop_token stop);
 #endif

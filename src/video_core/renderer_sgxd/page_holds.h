@@ -409,6 +409,9 @@ public:
     [[nodiscard]] std::pair<PAddr, u32> RangeOf(u32 page) const {
         return ranges[page];
     }
+    [[nodiscard]] Kind KindOf(u32 page) const {
+        return static_cast<Kind>(kinds[page]);
+    }
     /// Why OpenPastDisplay would leave the page shut (holdlog): the display bytes and the
     /// other accesses, the watch, the version.
     [[nodiscard]] std::string DisplayState(u32 page, u32 reached) const;

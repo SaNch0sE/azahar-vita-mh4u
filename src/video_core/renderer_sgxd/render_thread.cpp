@@ -562,7 +562,12 @@ void RenderThread::SampleScan(std::stop_token stop) {
     static constexpr const char* names[] = {
         "outside",  "PICA writes", "late check", "texture ranges", "texture holds",
         "fb holds", "vertex holds", "index min/max", "put draw", "cleans",
-        "after scan", "flush draws", "module calls", "list call"};
+        "after scan", "flush draws", "module calls", "list call", "fb lookup",
+        "read pages", "watch", "remaps", "resource lookup", "write holds", "moves",
+        "clean filter", "clean call"};
+    static constexpr const char* count_names[] = {
+        "reads", "reads seen", "read pages", "watches", "watches seen", "fb lookups",
+        "resource lookups", "draws", "clean pages in", "clean pages kept", "clean runs"};
     std::array<u32, std::size(names)> counts{};
     u32 total = 0;
     auto since = Clock::now();
@@ -580,6 +585,32 @@ void RenderThread::SampleScan(std::stop_token stop) {
                 line += fmt::format("{}{} {:.1f}", k == 1 ? "" : ", ", names[k], counts[k] * ms);
             }
             LOG_INFO(Render, "perf: scan profile ({} samples): {}", total, line);
+            std::string counted;
+            for (u32 k = 0; k < std::size(count_names); k++) {
+                counted += fmt::format("{}{} {}", k == 0 ? "" : ", ", count_names[k],
+                                       __atomic_exchange_n(&phase_storage.counts[k], 0u,
+                                                           __ATOMIC_RELAXED));
+            }
+            LOG_INFO(Render, "perf: scan counts: {}", counted);
+            std::vector<std::pair<u32, PastPage>> past;
+            {
+                std::scoped_lock lk{past_lock};
+                past.assign(past_pages.begin(), past_pages.end());
+                past_pages.clear();
+            }
+            std::sort(past.begin(), past.end(),
+                      [](const auto& a, const auto& b) { return a.second.count > b.second.count; });
+            for (std::size_t i = 0; i < std::min<std::size_t>(past.size(), 3); i++) {
+                const auto& [page, e] = past[i];
+                const auto [range_addr, range_bytes] = page_holds.RangeOf(page);
+                LOG_INFO(Render,
+                         "perf: stores past holds on {:#010x}: {} at [{:#x}, {:#x}){}{}; last hold "
+                         "{:#010x}+{:#x} {}; {}",
+                         page_holds.AddressOf(page), e.count, e.lo, e.hi,
+                         e.pictured ? " pictured" : "", e.watched ? " picture-watched" : "",
+                         range_addr, range_bytes, PageHolds::KindName(page_holds.KindOf(page)),
+                         page_holds.DisplayState(page, reached.load(std::memory_order_acquire)));
+            }
             counts = {};
             total = 0;
             since = now;
@@ -1541,7 +1572,13 @@ void RenderThread::ClearAll(bool flush) {
 }
 
 bool RenderThread::HoldRead(PAddr addr, u32 bytes, PageHolds::Kind kind) {
-    if (FrameBuffer* const b = InFrameBuffer(addr, bytes)) {
+    FrameBuffer* b;
+    {
+        SCAN_PHASE(14);
+        SCAN_COUNT(5, 1);
+        b = InFrameBuffer(addr, bytes);
+    }
+    if (b != nullptr) {
         b->read_ticket = HoldTicket();
 #ifdef VITA_DIAGNOSTICS
         frame_buffer_reads.fetch_add(1, std::memory_order_relaxed);
@@ -1554,6 +1591,7 @@ bool RenderThread::HoldRead(PAddr addr, u32 bytes, PageHolds::Kind kind) {
     }
     if (page_holds_on) {
         page_holds.Read(addr, bytes, HoldTicket(), kind);
+        SCAN_PHASE(17);
         PutPageRemaps();
     }
     return page_holds_on;
@@ -1582,6 +1620,7 @@ void RenderThread::HoldWrite(PAddr addr, u32 bytes, PageHolds::Kind kind) {
 }
 
 void RenderThread::HoldMoves(PAddr addr, u32 bytes) {
+    SCAN_PHASE(20);
     if (page_holds_on) {
         page_holds.Moves(addr, bytes, HoldTicket());
     }
@@ -1705,6 +1744,8 @@ void RenderThread::SetResourceRanges(std::span<const u32> words) {
 }
 
 bool RenderThread::InResource(PAddr addr, u32 bytes) {
+    SCAN_PHASE(18);
+    SCAN_COUNT(6, 1);
     auto it = resources.begin() + std::min(last_resource, resources.size());
     if (it == resources.end() || addr < it->lo || addr >= it->hi) {
         it = std::upper_bound(resources.begin(), resources.end(), addr,
@@ -2274,6 +2315,7 @@ void RenderThread::ScanDraw(bool is_indexed) {
         return;
     }
     ListDraw d{};
+    SCAN_COUNT(7, 1);
     bool late;
     {
         SCAN_PHASE(2);
@@ -3271,7 +3313,21 @@ bool RenderThread::StoreMissesHolds(const u8* host, u32 size) {
     if (pictured && rasterizer.PictureOwns(page_addr + line_lo, page_addr + line_hi)) {
         return false;
     }
-    return TakeHeldWrite(page, host, size, true, pictured || watched) != HeldWrite::Wait;
+    const bool past = TakeHeldWrite(page, host, size, true, pictured || watched) != HeldWrite::Wait;
+#ifdef VITA_DIAGNOSTICS
+    if (past && phase_cell != nullptr) {
+        // scanprof: the pages stores go past the holds on, and where on them (the top one logged
+        // with its state each second).
+        std::scoped_lock lk{past_lock};
+        auto& e = past_pages[page];
+        e.count++;
+        e.lo = std::min<u32>(e.lo, offset);
+        e.hi = std::max<u32>(e.hi, offset + size);
+        e.pictured |= pictured;
+        e.watched |= watched;
+    }
+#endif
+    return past;
 }
 
 bool RenderThread::OpensDisplayPage(const u8* host, bool write, u32 reach) {

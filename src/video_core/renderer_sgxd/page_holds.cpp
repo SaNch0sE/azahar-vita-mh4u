@@ -178,10 +178,14 @@ void PageHolds::Read(PAddr addr, u32 bytes, u32 ticket, Kind kind) {
     DEBUG_ASSERT_MSG(open_ticket == 0 || open_ticket == ticket,
                      "page holds: ticket {} while {}'s are open", ticket, open_ticket);
     open_ticket = ticket;
+    SCAN_COUNT(0, 1);
     // A texture's range apart from the same range read otherwise (PageVersion::direct).
     if (Seen(addr, bytes, kind == Texture ? 0 : 2)) {
+        SCAN_COUNT(1, 1);
         return;
     }
+    SCAN_PHASE(15);
+    SCAN_COUNT(2, count);
     if (first >= fcram_pages) {
         // VRAM is held for reads as a whole (the class comment), the bytes each read covers
         // kept while it is live (StoreMisses).
@@ -318,6 +322,7 @@ PageHolds::CopyTaken PageHolds::TakeCopy(u32 page, u32 reached) {
 }
 
 void PageHolds::Write(PAddr addr, u32 bytes, u32 ticket, [[maybe_unused]] Kind kind) {
+    SCAN_PHASE(19);
     u32 first, count;
     if (!PagesOf(addr, bytes, first, count)) {
         return;
@@ -494,9 +499,12 @@ void PageHolds::UnkeepList(u32 page, u32 reached) {
 }
 
 void PageHolds::Watch(PAddr addr, u32 bytes) {
+    SCAN_PHASE(16);
+    SCAN_COUNT(3, 1);
     auto& seen_slot =
         watch_seen[((addr >> 4) ^ (addr >> 12) ^ (bytes * 0x9E3779B1u)) % watch_seen.size()];
     if (((seen_slot[0] ^ addr) | (seen_slot[1] ^ bytes) | (seen_slot[2] ^ unwatches)) == 0) {
+        SCAN_COUNT(4, 1);
         return;
     }
     u32 first, count;
@@ -943,11 +951,16 @@ void PageHolds::CleanGeometry(const std::function<bool(PAddr)>& cached) {
     if (to_clean.empty()) {
         return;
     }
-    std::sort(to_clean.begin(), to_clean.end());
-    to_clean.erase(std::unique(to_clean.begin(), to_clean.end()), to_clean.end());
-    // But the pages moved to CDRAM, and those open again (a list left out after its holds).
-    std::erase_if(to_clean,
-                  [&](u32 p) { return applied[p] == Unheld || !cached(AddressOf(p)); });
+    {
+        SCAN_PHASE(21);
+        SCAN_COUNT(8, to_clean.size());
+        std::sort(to_clean.begin(), to_clean.end());
+        to_clean.erase(std::unique(to_clean.begin(), to_clean.end()), to_clean.end());
+        // But the pages moved to CDRAM, and those open again (a list left out after its holds).
+        std::erase_if(to_clean,
+                      [&](u32 p) { return applied[p] == Unheld || !cached(AddressOf(p)); });
+    }
+    SCAN_COUNT(9, to_clean.size());
     if (to_clean.empty()) {
         return;
     }
@@ -1042,6 +1055,8 @@ void PageHolds::CleanGeometry(const std::function<bool(PAddr)>& cached) {
     for (std::size_t at = 0; at < clean_runs.size(); at += SGXD_CACHE_RUNS_MAX) {
         const u32 n = static_cast<u32>(
             std::min<std::size_t>(SGXD_CACHE_RUNS_MAX, clean_runs.size() - at));
+        SCAN_PHASE(22);
+        SCAN_COUNT(10, n);
         const int r = SgxdCacheRanges(clean_runs.data() + at, n, clean_run_bytes, SGXD_CACHE_CLEAN,
                                       CacheSite::Vertices);
         ASSERT_MSG(r >= 0, "page holds: no clean of {} runs from {:#010x}: {:#010x}", n,

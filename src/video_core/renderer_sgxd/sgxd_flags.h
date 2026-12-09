@@ -155,7 +155,16 @@ inline void SgxdTrace(const char*, unsigned = 0) {}
 #ifdef VITA_DIAGNOSTICS
 struct ScanPhaseCell {
     unsigned char phase = 0;
+    /// Counts the sampler logs and zeroes each second (ScanCount's slots).
+    unsigned counts[12] = {};
 };
+/// A `scanprof` count: one more in slot `k` of the scanning object's cell.
+#define SCAN_COUNT(k, n)                                                                           \
+    do {                                                                                           \
+        if (phase_cell != nullptr) {                                                               \
+            __atomic_fetch_add(&phase_cell->counts[k], static_cast<unsigned>(n), __ATOMIC_RELAXED);\
+        }                                                                                          \
+    } while (0)
 struct ScanPhaseMark {
     ScanPhaseMark(ScanPhaseCell* c, unsigned char p) : cell{c} {
         if (cell != nullptr) {
@@ -181,6 +190,7 @@ struct ScanPhaseMark {
     }
 #else
 #define SCAN_PHASE(p) ((void)0)
+#define SCAN_COUNT(k, n) ((void)0)
 #endif
 
 /// A span's two tracelog events: `begin` now (with `arg`), `end` when it goes.
