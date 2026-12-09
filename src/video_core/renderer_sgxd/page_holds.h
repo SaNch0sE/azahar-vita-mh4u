@@ -62,6 +62,9 @@ public:
 #endif
     /// CleanGeometry's runs in one module call (sgxdCacheRanges); false: a call a run.
     bool batch_clean = true;
+    /// With batch_clean: runs this near are joined (a run costs little more than its bytes in one
+    /// module call). Tools flag cleangap2k: 2 KiB, as a call a run joins them.
+    u32 batch_merge_gap = 0;
     explicit PageHolds(Memory::MemorySystem& memory);
     ~PageHolds();
 

@@ -537,6 +537,7 @@ RenderThread::RenderThread(Pica::PicaCore& pica_, Pica::PicaCore& parse_pica_,
                      "done; the command lists parsed on core 0");
     // A/B (tools): a module call for each vertex clean run.
     page_holds.batch_clean = !SgxdFlag("nobatchclean");
+    page_holds.batch_merge_gap = SgxdFlag("cleangap2k") ? 2048u : 0u;
 #ifdef VITA_DIAGNOSTICS
     // A/B: rewritten cached pages open at their write faults only.
     page_holds.open_rewriters = !SgxdFlag("noeager");

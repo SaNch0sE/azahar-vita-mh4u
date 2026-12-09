@@ -1022,7 +1022,8 @@ void PageHolds::CleanGeometry(const std::function<bool(PAddr)>& cached) {
                 const u8* const at = page_host + line * CleanLine;
                 // A call costs about what 2 KiB more of a clean does (slot 1: ~18 us a call,
                 // ~7.7 us a KiB): runs that near go in one, the lines between cleaned with them.
-                if (run != nullptr && at - (run + run_bytes) <= static_cast<std::ptrdiff_t>(MergeGap)) {
+                const u32 gap = batch_clean ? batch_merge_gap : MergeGap;
+                if (run != nullptr && at - (run + run_bytes) <= static_cast<std::ptrdiff_t>(gap)) {
                     run_bytes = static_cast<u32>(at - run) + (end - line) * CleanLine;
                 } else {
                     if (run != nullptr) {
