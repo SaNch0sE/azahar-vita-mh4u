@@ -90,7 +90,7 @@ turns into a ranked list of structural projects. Each project then gets its own 
   - slot 7: Primal Forest at night (GPU-heavy)
   - slot 8: Primal Forest area 1
   
-  Each scene runs once at 1x and once at 1.25x.
+  Each scene is measured at 1x and 1.25x in the same session (see Run shape).
 - Savestate runs reproduce what normal play shows (checked 2026-12-10), so they are valid for this
   phase. One normal-load session confirms the final table for slot 1's area.
 
@@ -168,18 +168,26 @@ is what structural work can win. This is an annotation in the analysis script, n
 
 ## Measurement rules (settled after the builder check; the author's calls)
 
-- **Phases:** every run is `b1pace.sh` (10 s still, then 20 s holding LEFT). The table reports
-  the still phase, the moving phase and both together, as separate columns. Past figures (27-28 fps,
-  936-980 ms/s) were whole-run averages without the first seconds; the "both" column compares with
-  them.
+- **Run shape (minimise console time; the user's request):** start-up costs ~55-70 s a run, so
+  every pass is ONE Azahar session (tools/diagnostics build, launched once) driven through the
+  command file:
+  - for each slot in order: `load N`, `scale 1`, ~3 s settle, 5 s still, 10 s holding LEFT;
+  - then `load N` again, `scale 1.25`, the same 3 + 5 + 10 s;
+  - then the next slot.
+  
+  About 45 s per slot, ~5 min per pass for six slots, plus one start-up. `scale` is a runtime pin
+  (`Config::Pin`); confirm the user's settings file is unchanged after each pass (standing rule).
+- **Phases:** the table reports the still phase, the moving phase and both together, as separate
+  columns. Past figures (27-28 fps, 936-980 ms/s) were whole-run averages without the first
+  seconds; the "both" column compares with them, with the caveat that the phases are now shorter.
 - **Ranking rule (follows from the goal "30 fps in every area at 1x first"):** first by the
   worst scene's gap to 30 fps at 1x. For each scene, the limiting resource is the one with the
   least slack: core 0, core 1 or the GPU. A project's expected gain is its share of the limiting
   resource in the scenes where that resource limits. 1.25x is a second, separate ranking that
   matters only after the 1x floor is met.
-- **Repeats:** two runs per scene and resolution (24 runs). Slot 1 gets three at 1x, because
-  Rathian's movement changes run-to-run by ~1-2%. The CSV carries the spread. A line that differs
-  by less than the spread is not used to rank.
+- **Repeats:** two passes (two sessions, so start-up variance is included too); slot 1 is
+  measured twice within each pass, because Rathian's movement changes run-to-run by ~1-2%. The
+  CSV carries the spread. A line that differs by less than the spread is not used to rank.
 - **Mergeability (standing rule):** counters live in-tree behind diagnostics flags, one change per
   commit, with no effect on release or tools builds. A kernel module version bump is acceptable.
 - **Shader cache:** warm (`programs.bin` present, as in normal play after the first visit), the
