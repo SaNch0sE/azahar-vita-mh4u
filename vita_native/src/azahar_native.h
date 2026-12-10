@@ -194,6 +194,11 @@ typedef struct AzaharRunRequest {
     uint32_t upcall_rearm_us;  // in
     uint32_t upcall_rearm_max; // in
     uint32_t upcall_rearms;    // out: the quantums started again this call
+    // Version 106: up to six PMU events counted over the slice, folded mode only (diagnostics).
+    // pmu_event[i] is the A9 event number for counter i, 0 for unused; all zero, no PMU work.
+    uint8_t pmu_event[6];      // in
+    uint8_t pmu_pad[2];
+    uint32_t pmu_count[6];     // out: each counter's change over the slice, 0 when unused
 } AzaharRunRequest;
 
 // VFP short vectors (version 30). The Cortex-A9 has none: with the guest's FPSCR LEN or STRIDE
@@ -525,7 +530,7 @@ int azaharStrayTest(uint32_t mode);
 /// This module's version, and the first version that can be stopped and unloaded: from it on,
 /// module_stop lets go of everything the module registered or allocated, and refuses while a
 /// process holds any of it, so an update can replace a loaded module without a reboot.
-#define AZAHAR_NATIVE_VERSION 105
+#define AZAHAR_NATIVE_VERSION 106
 #define AZAHAR_NATIVE_UNLOADABLE 67
 int azaharVersion();
 /// This module as a UID of the calling process, for taiStopUnloadKernelModule: taiHEN stops and
