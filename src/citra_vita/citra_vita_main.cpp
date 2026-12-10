@@ -2533,6 +2533,15 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                                  n.exit_us[AZAHAR_EXIT_TIMER] / 1e3,
                                  n.exit_us[AZAHAR_EXIT_UND] / 1e3,
                                  n.exit_us[AZAHAR_EXIT_PABT] / 1e3);
+                        if (n.pmu_event[0]) {
+                            // The slices' PMU events (sgxd_flags pmu), for the budget script.
+                            std::string ev;
+                            for (u32 i = 0; i < 6 && n.pmu_event[i]; i++) {
+                                ev += fmt::format(" ev {:02x}={}", n.pmu_event[i], n.pmu[i]);
+                            }
+                            LOG_INFO(Frontend, "perf: guest pmu:{} cycles {}", ev,
+                                     n.kernel_cycles);
+                        }
                         LOG_INFO(Frontend, "perf: ipc:{}", Service::TakeIpcCosts());
                         LOG_INFO(Frontend,
                                  "perf: held faults by outcome: guard {} ({:.1f} ms), display {} "

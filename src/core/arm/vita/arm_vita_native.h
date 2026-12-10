@@ -123,6 +123,8 @@ struct VitaNativeCensus {
     std::array<u32, AZAHAR_FAST_KINDS> fast{};        ///< By AZAHAR_FAST_*.
     u64 guest_ticks{}; ///< The slices' time in the guest, on the guest clock.
     u64 kernel_cycles{}; ///< azaharRun's own time in CPU cycles, the guest's included.
+    std::array<u8, 6> pmu_event{};  ///< The events counted (sgxd_flags pmu), 0 for unused.
+    std::array<u64, 6> pmu{};       ///< Their counts over the slices.
     u64 run_us{};                                     ///< Wall time inside azaharRun.
     std::array<u64, AZAHAR_EXIT_TIMER + 1> exit_us{}; ///< Host time handling each exit, by reason.
     std::array<u64, 256> svc_exit_us{};               ///< Of the svc exits, by immediate.

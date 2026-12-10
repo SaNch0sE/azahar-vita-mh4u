@@ -3666,6 +3666,23 @@ bool ARM_VitaNative::RunSliceOnce(u64 quantum_ns) {
     EnsureUpcallBody();
     run.upcall_redirect = &upcall_redirect;
 #ifdef VITA_DIAGNOSTICS
+    // sgxd_flags `pmu` (the default set) or `pmu=0xNN`, up to six: A9 events the module counts
+    // over each slice. Read once; none, and the module does no PMU work.
+    static const std::array<u8, 6> pmu_events = [] {
+        std::array<u8, 6> ev{};
+        const auto given = SgxdRenderer::SgxdFlagValues("pmu");
+        if (!given.empty()) {
+            for (std::size_t i = 0; i < given.size() && i < ev.size(); i++) {
+                ev[i] = static_cast<u8>(given[i]);
+            }
+        } else if (SgxdRenderer::SgxdFlag("pmu")) {
+            // Instructions, then the stall cycles by cause: I-cache, D-cache, main TLB; then the
+            // L1 refills behind the first two.
+            ev = {0x68, 0x60, 0x61, 0x62, 0x01, 0x03};
+        }
+        return ev;
+    }();
+    std::memcpy(run.pmu_event, pmu_events.data(), sizeof(run.pmu_event));
     // A held upcall's C++ may stand halfway through a change of the holds: checked when it is back.
     if (!upcall_held) {
         system.GPU().CheckHoldsSent("a slice");
@@ -3827,6 +3844,11 @@ bool ARM_VitaNative::RunSliceOnce(u64 quantum_ns) {
     }
     census.guest_ticks += run.guest_ticks;
     census.kernel_cycles += run.kernel_cycles;
+    census.pmu_event = {run.pmu_event[0], run.pmu_event[1], run.pmu_event[2],
+                        run.pmu_event[3], run.pmu_event[4], run.pmu_event[5]};
+    for (u32 i = 0; i < 6; i++) {
+        census.pmu[i] += run.pmu_count[i];
+    }
     if (run.reason == AZAHAR_EXIT_SVC) {
         census.svcs[run.svc_number < census.svcs.size() ? run.svc_number : 0]++;
     }
