@@ -1,8 +1,16 @@
 # MH4U on the Vita: performance budget (phase 1)
 
 Measured on 2026-12-11. Build `mh4u-beta1` at f0fd9dd8c, diagnostics with PGO USE. The kernel
-module is version 106, and its PMU counters are on. ARM clock 444 MHz, emulated CPU clock 100%,
-shader cache warm.
+module is version 106, and its PMU counters are on. Emulated CPU clock 100%, shader cache warm.
+
+**ARM clock: 500 MHz.** The app sets 444 MHz, and the console's clock plugin raised it to 500 for
+this title; the log says `clocks: ARM 500 MHz`. That is the clock the game is played at. At 444
+MHz, core 0's times would be up to about 12% higher.
+
+**PMU counts are an upper bound.** These passes counted from just before the slice's install to
+just after its uninstall: the install itself, and what ran after the mask lifted. 9380fd773
+narrows the window to the slice. The next pass will give the exact figures. The time figures
+do not depend on this.
 
 Spec: `docs/superpowers/specs/2026-12-10-mh4u-perf-budget-design.md`. Plan:
 `docs/superpowers/plans/2026-12-10-mh4u-perf-budget.md`.
@@ -48,7 +56,7 @@ Core 0 and core 1 are ms busy per second. The limit is the resource with the lea
 
 ### Where core 0 goes in the forest (slot 1, 1x, ms per second, both phases)
 
-| Part | ms/s | A 3DS pays | What it is |
+| Part | ms/s | Without the coherence protocol | What it is |
 |---|---|---|---|
 | Game code (azaharRun) | 526 | 526 | The game's ARM code, run natively, with its stalls |
 | Upcalls: svc 0x32 (IPC) | 196 | 196 | HLE services. Includes the GPU command list scan, **137** |
@@ -57,12 +65,13 @@ Core 0 and core 1 are ms busy per second. The limit is the resource with the lea
 | Held-page faults | 56 | **0** | The memory sync with the render thread |
 | Other faults | 12 | 12 | |
 | Timer exits | 4 | 4 | |
-| Other (unaccounted) | 138 | 138 | Core 0 work outside the counted parts |
-| **Total busy** | **983** | **890** | Also included above, a 3DS pays 0 for: cleans 17, page holds 22 |
+| Other (unaccounted) | 138 | 99 | Core 0 work outside the counted parts. Includes cache cleans (17) and page holds (22), which come out in the next column |
+| **Total busy** | **983** | **890** | |
 
-The "3DS pays" column takes out only what a real 3DS never does. Without it, the forest would
-still be at 890 ms/s, about 89% of core 0. That alone would reach 30 fps, but with little margin
-for a busier fight.
+The second column takes out only the coherence protocol with the render thread: held-page
+faults, cleans and page holds. A real 3DS pays none of these, nor the list scan or the HLE work,
+which stay in. Without the protocol, the forest would still be at 890 ms/s, about 89% of core 0.
+That alone would reach 30 fps, but with little margin for a busier fight.
 
 ### The game code itself
 
@@ -79,13 +88,14 @@ Its PMU counts, per 1,000 cycles, are the same in every scene:
 
 - **The game runs at about 0.33 instructions per cycle.** Almost half its cycles are stalls: a
   third on the data cache, a tenth on the instruction cache, 4% on TLB misses.
-- **The emulated clock agrees.** In the forest the guest's slices use 805 ms of emulated time
-  per second, because the guest clock charges one tick per A9 cycle and stalls count. The game
-  therefore believes its CPU is 80% busy. At 444 MHz with these stalls, the A9 runs this code
-  about as fast as the 3DS's own ARM11 at 268 MHz would.
-- **L1 refills are low,** 7.6 data refills per 1,000 cycles, yet each costs around 40 cycles. So
-  each miss goes far: to L2 and beyond, or to slow memory. That is why the mapping comes first
-  below.
+- **The game sees its stalls as CPU time.** In the forest the guest's slices use 805 ms of
+  emulated time per second, because the guest clock charges one tick per host cycle of guest code
+  (by design, `GuestTickHz`), stalls included. The game therefore believes its CPU is about 80%
+  busy. This is a property of the emulated clock. It does not compare the A9 with a real ARM11.
+- **L1 refills are low,** 7.6 data refills per 1,000 cycles, against 323 D-cache stall cycles:
+  up to about 40 cycles a refill. That is an upper bound, since stall events also count
+  store-buffer stalls, and causes overlap. It still points at misses going far, to L2 and beyond
+  or to slow memory. That is why the mapping comes first below.
 
 ## Ranked structural projects
 
