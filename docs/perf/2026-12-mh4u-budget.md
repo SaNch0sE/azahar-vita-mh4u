@@ -178,6 +178,25 @@ directly.
 - **What this changes in the ranking:** project 1 drops to page size, a small gain. **Project 2,
   the command list scan off core 0, is now first.**
 
+## Project 2 findings: what the list scan repeats (2026-12-11, 444 MHz)
+
+- **Moving the scan off core 0 hides little.** The game goes idle within 0.5 ms of most list
+  submits (`perf: scan room`): about 18 ms/s of the scan could overlap the game.
+- **The scan path costs 240-275 ms/s in the forest** (`scanprof`: GPU register writes 47-57, page
+  checks 52-67, cleans 32-39, late check 17-21, kernel calls 14-20, holds 27-33).
+- **Vertex reads are 85% of the page checks** (read census, f9838b809): about 8,000 a second, each
+  22-35 pages. Indexed draws hold from the lowest to the highest index they use.
+- **A memo inside one list does not help.** It was tried and dropped: it skipped 25-400 of about
+  280,000 pages a second. Draws in one list do not overlap. The repeats are between lists: about
+  60% of vertex pages are the same range, unchanged, as an earlier list's read.
+- **What a memo across lists could save is about 40 ms/s at most.** That is about 60% of the page
+  checks and part of the holds. It needs the per-page tickets that the releases and StoreMisses use
+  to be kept per range, which is a redesign of PageHolds.
+- **At 444 MHz the forest runs 22.5 fps standing and about 26 moving** (with `scanprof` on, speed
+  81-90%). 30 fps there needs about 180 ms/s off core 0. Everything left in the scan path
+  (the memo across lists about 40, a register-write fast path perhaps 25, batched cleans perhaps
+  15) adds up to about 80 ms/s at best.
+
 ## Found on the way (fixed, separate commits)
 
 - **04bc144c9:** the `perf: ipc` report read services that a savestate load by command had
