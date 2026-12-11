@@ -184,9 +184,12 @@ void ServiceFrameworkBase::ReportUnimplementedFunction(u32* cmd_buf, const Funct
 
 #ifdef VITA_DIAGNOSTICS
 namespace {
-/// The HLE requests' host time by service and command (perflog `perf: ipc`).
+/// The HLE requests' host time by service and command (perflog `perf: ipc`). The service is
+/// matched by its address but named from a copy: a savestate load destroys the services and makes
+/// new ones within the second, and the report must not read a destroyed one.
 struct IpcCost {
     const ServiceFrameworkBase* service{};
+    std::array<char, 16> name{};
     u32 command{};
     u32 count{};
     u64 us{};
@@ -202,8 +205,8 @@ std::string TakeIpcCosts() {
         if (c.service == nullptr || c.us < 1000) {
             break;
         }
-        out += fmt::format(" {}:{:#x} {} {:.1f} ms;", c.service->GetServiceName(), c.command,
-                           c.count, c.us / 1e3);
+        out += fmt::format(" {}:{:#x} {} {:.1f} ms;", c.name.data(), c.command, c.count,
+                           c.us / 1e3);
     }
     return out;
 }
@@ -222,6 +225,10 @@ void ServiceFrameworkBase::HandleSyncRequest(Kernel::HLERequestContext& context)
                 if (c.service == nullptr) {
                     c.service = service;
                     c.command = command;
+                    const std::string name = service->GetServiceName();
+                    const std::size_t n = std::min(name.size(), c.name.size() - 1);
+                    std::copy_n(name.data(), n, c.name.data());
+                    c.name[n] = '\0';
                 }
                 if (c.service == service && c.command == command) {
                     c.count++;
