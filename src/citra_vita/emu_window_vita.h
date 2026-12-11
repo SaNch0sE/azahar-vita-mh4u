@@ -318,9 +318,10 @@ private:
     u16 pace_target{};
     bool pacing{};
     u32 screens_skipped{};
-    /// Each screen's framebuffers as last logged (the last two addresses, format, stride,
-    /// fill): DrawGuestScreens logs a screen's when it changes, a double buffer's flips aside.
-    std::array<std::array<u32, 5>, 2> screens_seen{};
+    /// Each screen's framebuffers as last logged (the last three addresses, format, stride,
+    /// fill): DrawGuestScreens logs a screen's when it changes, a double or triple buffer's flips
+    /// aside.
+    std::array<std::array<u32, 6>, 2> screens_seen{};
 };
 
 } // namespace VitaFrontend

@@ -808,10 +808,12 @@ void EmuWindowVita::DrawGuestScreens() {
         const GuestScreen& s = screens[i];
         const PlacedScreen& place = placed[i];
 #ifdef VITA_DIAGNOSTICS
-        std::array<u32, 5>& seen = screens_seen[i];
-        const bool flipped = s.address == seen[0] || s.address == seen[1];
-        if (!flipped || s.format != seen[2] || s.stride != seen[3] || (s.fill ? 1u : 0u) != seen[4]) {
-            seen = {s.address, seen[0], s.format, s.stride, s.fill ? 1u : 0u};
+        // The last three framebuffers: a title that triple-buffers (MH4U) flips through three,
+        // and two would log every frame.
+        std::array<u32, 6>& seen = screens_seen[i];
+        const bool flipped = s.address == seen[0] || s.address == seen[1] || s.address == seen[2];
+        if (!flipped || s.format != seen[3] || s.stride != seen[4] || (s.fill ? 1u : 0u) != seen[5]) {
+            seen = {s.address, seen[0], seen[1], s.format, s.stride, s.fill ? 1u : 0u};
             LOG_INFO(Frontend,
                      "screen {}: framebuffer {:#010x}, format {}, stride {}, {} columns{}, onto "
                      "({:.1f}, {:.1f}) ({:.1f}, {:.1f}) ({:.1f}, {:.1f}) ({:.1f}, {:.1f})",
