@@ -593,6 +593,18 @@ void RenderThread::SampleScan(std::stop_token stop) {
                                                            __ATOMIC_RELAXED));
             }
             LOG_INFO(Render, "perf: scan counts: {}", counted);
+            const PageHolds::ReadCensus census = page_holds.TakeReadCensus();
+            std::string census_line;
+            for (u32 k = 0; k < PageHolds::Kinds; k++) {
+                if (census.reads[k] != 0) {
+                    census_line += fmt::format(
+                        "{}{} {} reads {} pages (unchanged repeats {}, {} pages)",
+                        census_line.empty() ? "" : "; ",
+                        PageHolds::KindName(static_cast<PageHolds::Kind>(k)), census.reads[k],
+                        census.pages[k], census.repeats[k], census.repeat_pages[k]);
+                }
+            }
+            LOG_INFO(Render, "perf: read census: {}", census_line.empty() ? "none" : census_line);
             std::vector<std::pair<u32, PastPage>> past;
             {
                 std::scoped_lock lk{past_lock};

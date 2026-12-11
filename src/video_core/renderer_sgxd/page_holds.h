@@ -94,6 +94,16 @@ public:
     };
     static const char* KindName(Kind kind);
 
+#ifdef VITA_DIAGNOSTICS
+    /// `scanprof`: Read's ranges that the per-list memo (Seen) let through, by kind: the reads,
+    /// their pages, and of them the ones an earlier list read with every page unchanged since (no
+    /// Change, no Flip): what a memo across lists could skip at most. Taken each second.
+    struct ReadCensus {
+        std::array<u32, Kinds> reads{}, pages{}, repeats{}, repeat_pages{};
+    };
+    ReadCensus TakeReadCensus();
+#endif
+
     /// Queued GPU work up to `ticket`, the ticket the next fence takes, reads (writes) the
     /// guest's [addr, addr + bytes). Addresses outside guest FCRAM and VRAM hold nothing.
     void Read(PAddr addr, u32 bytes, u32 ticket, Kind kind);
@@ -545,6 +555,14 @@ private:
     /// Seen's ranges, direct-mapped: 256 slots, as a draw-heavy list's textures and vertex ranges
     /// evicted each other from 64.
     std::array<std::array<u32, 4>, 256> seen{};
+#ifdef VITA_DIAGNOSTICS
+    /// ReadCensus: the counts, each page's changes (Change, Flip), and the last list's read of a
+    /// range: addr, bytes, kind, ticket, the sum of its pages' changes then.
+    ReadCensus read_census;
+    std::vector<u32> page_epoch;
+    std::array<std::array<u32, 5>, 4096> census_memo{};
+    void CountRead(PAddr addr, u32 bytes, Kind kind, u32 first, u32 count);
+#endif
 
     /// VRAM's reads: the last ticket that read VRAM, whether its pages are held, and the pages
     /// a guest write opened since (held again at the next read).

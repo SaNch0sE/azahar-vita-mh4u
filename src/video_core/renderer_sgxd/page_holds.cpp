@@ -141,6 +141,38 @@ bool PageHolds::Seen(PAddr addr, u32 bytes, u32 kind) {
 }
 
 #ifdef VITA_DIAGNOSTICS
+void PageHolds::CountRead(PAddr addr, u32 bytes, Kind kind, u32 first, u32 count) {
+    if (page_epoch.empty()) {
+        page_epoch.assign(pages, 0u);
+    }
+    __atomic_fetch_add(&read_census.reads[kind], 1u, __ATOMIC_RELAXED);
+    __atomic_fetch_add(&read_census.pages[kind], count, __ATOMIC_RELAXED);
+    u32 sum = 0;
+    for (u32 p = first; p < first + count && p < pages; p++) {
+        sum += page_epoch[p];
+    }
+    const u32 hash = (addr >> 4) ^ (addr >> 12) ^ (bytes * 0x9E3779B1u) ^ kind;
+    auto& slot = census_memo[hash % census_memo.size()];
+    if (slot[0] == addr && slot[1] == bytes && slot[2] == kind && slot[3] != open_ticket &&
+        slot[4] == sum) {
+        __atomic_fetch_add(&read_census.repeats[kind], 1u, __ATOMIC_RELAXED);
+        __atomic_fetch_add(&read_census.repeat_pages[kind], count, __ATOMIC_RELAXED);
+    }
+    slot = {addr, bytes, kind, open_ticket, sum};
+}
+
+PageHolds::ReadCensus PageHolds::TakeReadCensus() {
+    ReadCensus out;
+    for (u32 k = 0; k < Kinds; k++) {
+        out.reads[k] = __atomic_exchange_n(&read_census.reads[k], 0u, __ATOMIC_RELAXED);
+        out.pages[k] = __atomic_exchange_n(&read_census.pages[k], 0u, __ATOMIC_RELAXED);
+        out.repeats[k] = __atomic_exchange_n(&read_census.repeats[k], 0u, __ATOMIC_RELAXED);
+        out.repeat_pages[k] =
+            __atomic_exchange_n(&read_census.repeat_pages[k], 0u, __ATOMIC_RELAXED);
+    }
+    return out;
+}
+
 [[gnu::noinline]]
 #endif
 void PageHolds::Change(u32 page, Access access) {
@@ -154,6 +186,11 @@ void PageHolds::Change(u32 page, Access access) {
 #endif
     applied[page] = access;
     changed.push_back(page);
+#ifdef VITA_DIAGNOSTICS
+    if (page < page_epoch.size()) {
+        page_epoch[page]++;
+    }
+#endif
     if (access == Unheld && page < fcram_pages) {
         written[page] = 1;
         clean_lines[page] = {};
@@ -186,6 +223,11 @@ void PageHolds::Read(PAddr addr, u32 bytes, u32 ticket, Kind kind) {
     }
     SCAN_PHASE(15);
     SCAN_COUNT(2, count);
+#ifdef VITA_DIAGNOSTICS
+    if (phase_cell != nullptr) {
+        CountRead(addr, bytes, kind, first, count);
+    }
+#endif
     if (first >= fcram_pages) {
         // VRAM is held for reads as a whole (the class comment), the bytes each read covers
         // kept while it is live (StoreMisses).
@@ -874,6 +916,9 @@ void PageHolds::Flip(u32 page, u16 slot, bool copy) {
     clean_lines[page] = {};
 #ifdef VITA_DIAGNOSTICS
     written_by[page] |= ByFlip;
+    if (page < page_epoch.size()) {
+        page_epoch[page]++;
+    }
 #endif
 }
 
