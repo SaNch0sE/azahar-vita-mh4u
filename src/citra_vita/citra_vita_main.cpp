@@ -2399,6 +2399,38 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                 window.MarkOverlayChanged();
 #ifdef VITA_DIAGNOSTICS
                 static const bool perflog = SgxdRenderer::SgxdFlag("perflog");
+                static const bool thread_times = SgxdRenderer::SgxdFlag("threadtimes");
+                if (thread_times) {
+                    // Each named thread's and this thread's CPU time since the last line, with
+                    // the cores it may run on: whose time core 0's busy time is.
+                    static std::unordered_map<std::int32_t, u64> last_clocks;
+                    std::int32_t ids[65];
+                    std::size_t n = Common::RunningNamedThreadIds(ids, 64);
+                    ids[n++] = sceKernelGetThreadId();
+                    std::vector<std::pair<u64, std::string>> times;
+                    for (std::size_t i = 0; i < n; i++) {
+                        SceKernelThreadInfo info{};
+                        info.size = sizeof(info);
+                        if (sceKernelGetThreadInfo(ids[i], &info) < 0) {
+                            continue;
+                        }
+                        info.name[sizeof(info.name) - 1] = '\0';
+                        const u64 clocks = info.runClocks;
+                        u64& before = last_clocks[ids[i]];
+                        const u64 used = before != 0 && clocks >= before ? clocks - before : 0;
+                        before = clocks;
+                        times.emplace_back(used, fmt::format("{} (cores {:x}, last {})", info.name,
+                                                             static_cast<unsigned>(
+                                                                 info.currentCpuAffinityMask >> 16), info.lastExecutedCpuId));
+                    }
+                    std::sort(times.begin(), times.end(), std::greater<>{});
+                    std::string line;
+                    for (std::size_t i = 0; i < times.size() && i < 14; i++) {
+                        line += fmt::format("{}{} {:.1f}", i ? ", " : "", times[i].second,
+                                            times[i].first / 1000.0);
+                    }
+                    LOG_INFO(Frontend, "perf: thread ms: {}", line);
+                }
                 if (perflog) {
                     // The render thread's counters (sgxd's, the presents', the page moves'):
                     // the last ones it took, over their own interval (zero when it has not
