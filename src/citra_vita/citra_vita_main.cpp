@@ -2431,6 +2431,17 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                     }
                     LOG_INFO(Frontend, "perf: thread ms: {}", line);
                 }
+                static const bool loop_times = SgxdRenderer::SgxdFlag("looptimes");
+                if (loop_times) {
+                    u64 calls = 0;
+                    const auto parts = system.TakeLoopTimes(calls);
+                    std::string line;
+                    for (std::size_t k = 0; k < parts.size(); k++) {
+                        line += fmt::format("{}{} {:.1f}", k ? ", " : "",
+                                            Core::System::LoopPartNames[k], parts[k] / 1000.0);
+                    }
+                    LOG_INFO(Frontend, "perf: run loop ms ({} calls): {}", calls, line);
+                }
                 if (perflog) {
                     // The render thread's counters (sgxd's, the presents', the page moves'):
                     // the last ones it took, over their own interval (zero when it has not

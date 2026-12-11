@@ -73,6 +73,7 @@
 #endif
 #include "network/network.h"
 #include "video_core/gpu.h"
+#include "common/process_clock.h"
 
 namespace Core {
 
@@ -101,8 +102,60 @@ System::System() : movie{*this}, cheat_engine{*this} {}
 
 System::~System() = default;
 
+#ifdef VITA_DIAGNOSTICS
+namespace {
+enum LoopPart : std::size_t {
+    LoopBetween, LoopHead, LoopMessages, LoopDeliver, LoopAdvance, LoopRun, LoopIdle,
+    LoopResched, LoopTail, LoopSecondStart
+};
+struct LoopClock {
+    std::array<std::atomic<u64>, System::LoopParts> us{};
+    std::atomic<u64> calls{};
+    s64 last = 0; ///< host 0's last mark
+    bool on = false;
+};
+LoopClock loop_clock;
+// Host 0's time since its last mark, to `part`.
+void LoopMark(std::size_t part) {
+    if (!loop_clock.on) {
+        return;
+    }
+    const s64 now = Common::ProcessClock::now().time_since_epoch().count();
+    if (loop_clock.last != 0) {
+        loop_clock.us[part].fetch_add(static_cast<u64>(now - loop_clock.last),
+                                      std::memory_order_relaxed);
+    }
+    loop_clock.last = now;
+}
+} // namespace
+
+const char* const System::LoopPartNames[System::LoopParts] = {
+    "between calls", "signals and states", "host messages", "interrupts", "advance and reschedule",
+    "run", "idle", "reschedule after", "tail", "second host start"};
+
+std::array<u64, System::LoopParts> System::TakeLoopTimes(u64& calls) {
+    std::array<u64, LoopParts> out{};
+    for (std::size_t k = 0; k < LoopParts; k++) {
+        out[k] = loop_clock.us[k].exchange(0, std::memory_order_relaxed);
+    }
+    calls = loop_clock.calls.exchange(0, std::memory_order_relaxed);
+    return out;
+}
+#define LOOP_MARK(part) LoopMark(part)
+#else
+#define LOOP_MARK(part)
+#endif
+
 System::ResultStatus System::RunLoop(bool tight_loop) {
     status = ResultStatus::Success;
+#ifdef VITA_DIAGNOSTICS
+    static const bool loop_times = SgxdRenderer::SgxdFlag("looptimes");
+    loop_clock.on = loop_times && ThisHost() == 0;
+    if (loop_clock.on) {
+        loop_clock.calls.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
+    LOOP_MARK(LoopBetween);
 
     if (!IsPoweredOn()) {
         return ResultStatus::ErrorNotInitialized;
@@ -227,9 +280,11 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
     // of the guest is made from it), unless the multicore setting was off at the load; it stops
     // before a savestate (above) and at the end. From then on this loop runs core 0, takes the
     // second thread's messages and its svcs.
+    LOOP_MARK(LoopHead);
     if (!second_host && second_host_allowed && cpu_cores.size() > 1 && SecondHostCanStart()) {
         StartSecondHost();
     }
+    LOOP_MARK(LoopSecondStart);
     const bool multi = multi_host.load(std::memory_order_relaxed);
 #ifdef VITA_DIAGNOSTICS
     if (thread_dump_requested.exchange(false, std::memory_order_relaxed)) {
@@ -245,11 +300,13 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
         kernel->ProcessHostMessages();
         ServeForward();
     }
+    LOOP_MARK(LoopMessages);
 
     // The GSP interrupts go to the guest as upstream raises them, when the work is submitted
     // (VideoCore::GPU::Signal); the guest pages that work still reads or writes are held until
     // it is done. The holds whose work is done go between slices.
     gpu->DeliverInterrupts();
+    LOOP_MARK(LoopDeliver);
     const auto idle = [](ARM_Interface& core) { core.GetTimer().Idle(); };
     const auto cores = HostCores(0);
 
@@ -276,6 +333,7 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
             }
         }
     }
+    LOOP_MARK(LoopAdvance);
 
     // jit sometimes overshoot by a few ticks which might lead to a minimal desync in the cores.
     // This small difference shouldn't make it necessary to sync the cores and would only cost
@@ -294,14 +352,17 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
                                               current_core_to_execute->GetTimer().GetDowncount()));
             idle(*current_core_to_execute);
             PrepareReschedule();
+            LOOP_MARK(LoopIdle);
         } else {
             if (tight_loop) {
                 current_core_to_execute->Run();
             } else {
                 current_core_to_execute->Step();
             }
+            LOOP_MARK(LoopRun);
         }
         Reschedule();
+        LOOP_MARK(LoopResched);
     } else {
         // Now all cores are at the same global time. So we will run them one after the other
         // with a max slice that is the minimum of all max slices of all cores
@@ -314,6 +375,7 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
             kernel->GetThreadManager(cpu_core->GetID()).Reschedule();
             max_slice = std::min(max_slice, cpu_core->GetTimer().GetMaxSliceLength());
         }
+        LOOP_MARK(LoopAdvance);
         // Each core after the first runs up to where the one before it got: the same span when
         // they start together, less for a core whose idle time has run already (the Vita native
         // core's upcalls run an idle core's timer along with the running one's).
@@ -343,6 +405,7 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
                     idle(*cpu_core);
                 }
                 PrepareReschedule();
+                LOOP_MARK(LoopIdle);
             } else {
 #ifdef VITA_DIAGNOSTICS
                 ran = true;
@@ -354,10 +417,12 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
                 } else {
                     cpu_core->Step();
                 }
+                LOOP_MARK(LoopRun);
             }
             max_slice = cpu_core->GetTimer().GetTicks() - start_ticks;
             reached = cpu_core->GetTimer().GetTicks();
             Reschedule();
+            LOOP_MARK(LoopResched);
         }
 #ifdef VITA_DIAGNOSTICS
         // Every core idle in this pass: the guest's clock jumped (GPU::GuestIdle).
@@ -369,6 +434,7 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
     if (multi) {
         PublishClock(0);
     }
+    LOOP_MARK(LoopTail);
 
     return status;
 }

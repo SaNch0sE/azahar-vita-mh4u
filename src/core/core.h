@@ -400,6 +400,11 @@ public:
     bool SecondHostHeldPage(u32 core_id);
 
 #ifdef VITA_DIAGNOSTICS
+    /// `looptimes`: host 0's time in RunLoop's parts and between its calls since the last call,
+    /// in us (LoopPartNames), and the calls.
+    static constexpr std::size_t LoopParts = 10;
+    static const char* const LoopPartNames[LoopParts];
+    std::array<u64, LoopParts> TakeLoopTimes(u64& calls);
     /// The two emulation threads' counters since the last call (perflog).
     struct SecondHostCensus {
         u32 passes{}, runs{}, idles{}, local_svcs{}, forwards{}, held_pages{};
