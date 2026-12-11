@@ -956,6 +956,42 @@ static void core2_run(unsigned n) {
     azahar_cmd_status = 0;
 }
 
+// Version 106: the event counters the request asks for, zeroed and on once fold_run has installed
+// the slice, read before it uninstalls it. The counters are per core and Sony's ThreadMgr does not
+// save them, but between install and uninstall the PMR mask keeps everything else off the core, so
+// what they count is the slice's: the guest, its exceptions and the module's handlers, not the
+// install itself nor what runs once the mask lifts. The cycle counter (C) and PMCR are left as
+// cycles.c set them.
+static uint32_t pmu_start(const uint8_t ev[6]) {
+    uint32_t mask = 0;
+    for (unsigned i = 0; i < 6; i++) {
+        if (!ev[i]) {
+            continue;
+        }
+        asm volatile("mcr p15, 0, %0, c9, c12, 5" ::"r"(i));            // PMSELR
+        asm volatile("isb \n mcr p15, 0, %0, c9, c13, 1" ::"r"((uint32_t)ev[i])); // PMXEVTYPER
+        asm volatile("mcr p15, 0, %0, c9, c13, 2" ::"r"(0u));           // PMXEVCNTR
+        mask |= 1u << i;
+    }
+    if (mask) {
+        asm volatile("mcr p15, 0, %0, c9, c12, 3" ::"r"(mask));          // PMOVSR: clear
+        asm volatile("mcr p15, 0, %0, c9, c12, 1 \n isb" ::"r"(mask) : "memory"); // PMCNTENSET
+    }
+    return mask;
+}
+
+static void pmu_stop(uint32_t mask, uint32_t out[6]) {
+    asm volatile("isb \n mcr p15, 0, %0, c9, c12, 2" ::"r"(mask) : "memory"); // PMCNTENCLR
+    for (unsigned i = 0; i < 6; i++) {
+        uint32_t v = 0;
+        if (mask & (1u << i)) {
+            asm volatile("mcr p15, 0, %0, c9, c12, 5 \n isb" ::"r"(i));
+            asm volatile("mrc p15, 0, %0, c9, c13, 2" : "=r"(v));
+        }
+        out[i] = v;
+    }
+}
+
 // Folded mode: one slice on the calling core. The same install, run and uninstall the
 // resident thread does once at map, once per command and once at release, done here per
 // slice around azahar_enter. The PMR mask holds from install to uninstall, so nothing of Sony's
@@ -965,9 +1001,16 @@ static void core2_run(unsigned n) {
 // Slices a stray exception ended (fold_run), since the module started.
 static volatile uint32_t azahar_strays_ended;
 
-static int fold_run(unsigned n) {
+static int fold_run(unsigned n, const uint8_t pmu_event[6], uint32_t pmu_count[6]) {
     core2_install(n);
+    const uint32_t pmu = (pmu_event[0] | pmu_event[1] | pmu_event[2] | pmu_event[3] |
+                          pmu_event[4] | pmu_event[5])
+                             ? pmu_start(pmu_event)
+                             : 0;
     const int stray = azahar_bail_call(&azahar_cpu[n], core2_run, n);
+    if (pmu) {
+        pmu_stop(pmu, pmu_count);
+    }
     core2_uninstall(n);
     if (!stray) {
         return 0;
@@ -2341,41 +2384,6 @@ static void request_copy(void *dst, const void *src, unsigned bytes) {
     ksceKernelCpuResumeIntr(st);
 }
 
-// Version 106: the event counters the request asks for, zeroed and on, just before a slice on
-// this core; their values just after. The counters are per core and Sony's ThreadMgr does not
-// save them, but in folded mode the PMR mask keeps everything else off the core from install
-// to uninstall, so what they count is the slice's (its exceptions and the module's handlers
-// included). The cycle counter (C) and PMCR are left as cycles.c set them.
-static uint32_t pmu_start(const uint8_t ev[6]) {
-    uint32_t mask = 0;
-    for (unsigned i = 0; i < 6; i++) {
-        if (!ev[i]) {
-            continue;
-        }
-        asm volatile("mcr p15, 0, %0, c9, c12, 5" ::"r"(i));            // PMSELR
-        asm volatile("isb \n mcr p15, 0, %0, c9, c13, 1" ::"r"((uint32_t)ev[i])); // PMXEVTYPER
-        asm volatile("mcr p15, 0, %0, c9, c13, 2" ::"r"(0u));           // PMXEVCNTR
-        mask |= 1u << i;
-    }
-    if (mask) {
-        asm volatile("mcr p15, 0, %0, c9, c12, 3" ::"r"(mask));          // PMOVSR: clear
-        asm volatile("mcr p15, 0, %0, c9, c12, 1 \n isb" ::"r"(mask) : "memory"); // PMCNTENSET
-    }
-    return mask;
-}
-
-static void pmu_stop(uint32_t mask, uint32_t out[6]) {
-    asm volatile("isb \n mcr p15, 0, %0, c9, c12, 2" ::"r"(mask) : "memory"); // PMCNTENCLR
-    for (unsigned i = 0; i < 6; i++) {
-        uint32_t v = 0;
-        if (mask & (1u << i)) {
-            asm volatile("mcr p15, 0, %0, c9, c12, 5 \n isb" ::"r"(i));
-            asm volatile("mrc p15, 0, %0, c9, c13, 2" : "=r"(v));
-        }
-        out[i] = v;
-    }
-}
-
 // The kernel's view of the app's request block `user`, mapped at its first call; NULL if it
 // cannot be.
 static AzaharRunRequest *run_block_new(const AzaharRunRequest *user);
@@ -2531,10 +2539,10 @@ int azaharRun(AzaharRunRequest *user_req) {
     if (azahar_folded) {
         uint8_t ev[6];
         __builtin_memcpy(ev, req->pmu_event, sizeof(ev));
-        const uint32_t pmu = (ev[0] | ev[1] | ev[2] | ev[3] | ev[4] | ev[5]) ? pmu_start(ev) : 0;
-        ret = fold_run(n);
-        if (pmu) {
-            pmu_stop(pmu, req->pmu_count);
+        uint32_t counts[6];
+        ret = fold_run(n, ev, counts);
+        if (ev[0] | ev[1] | ev[2] | ev[3] | ev[4] | ev[5]) {
+            __builtin_memcpy(req->pmu_count, counts, sizeof(counts));
         }
         if (ret != 0) {
             goto out;
