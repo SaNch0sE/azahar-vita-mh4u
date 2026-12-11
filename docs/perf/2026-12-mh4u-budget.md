@@ -153,6 +153,31 @@ project 1 finds, and is out of reach without it.
 4. **Repeat this budget pass after each change,** about 30 minutes for both passes. Use
    `vita-tests/b1budget.sh` and `budget.py`.
 
+## Project 1 result: the mapping is already the best one (2026-12-11)
+
+These come from the `tables` command in the forest (slot 1), on the emulation thread's core view.
+They are short-descriptor small pages. `SCTLR.TRE` is 0 on this console, so TEX, C and B are read
+directly.
+
+| Guest region | Descriptor | Physical memory | Type |
+|---|---|---|---|
+| Code 0x00100000, 0x00500000 | `..47E` | Main RAM (0x54xxxxxx) | Normal, inner and outer write-back write-allocate, shareable |
+| Heap 0x08000000 | `..47E` | Main RAM | Same |
+| Stack 0x0FFFC000 | `..47E` | Main RAM | Same |
+| Linear RAM 0x30000000 | `..47E` | Main RAM | Same |
+| VRAM 0x1F000000 | `..312` | CDRAM (0x2118xxxx) | Normal, non-cacheable, no user access while the GPU holds it |
+
+- **Guest RAM already has the fastest type the A9 offers.** It is shareable, which SMP coherence
+  needs. So the game's D-cache stalls are real misses, not a mapping fault.
+- **The one knob left is page size.** Guest RAM is mapped in 4 KiB pages. 64 KiB pages would cut
+  main-TLB stalls, which are at most 41 per 1,000 cycles, about 21 ms/s in the forest. That is an
+  upper bound and not a priority.
+- **The open question is the shared 1 MiB L2,** used by the game, the render thread, the parse
+  thread and the DSP. Measuring it needs the PL310's event counters. That is a separate
+  measurement and would only matter for a change in where threads run.
+- **What this changes in the ranking:** project 1 drops to page size, a small gain. **Project 2,
+  the command list scan off core 0, is now first.**
+
 ## Found on the way (fixed, separate commits)
 
 - **04bc144c9:** the `perf: ipc` report read services that a savestate load by command had
