@@ -23,9 +23,12 @@
 #include "common/file_util.h"
 #include "common/logging/log.h"
 #include "core/core.h"
+#include "core/hle/kernel/kernel.h"
+#include "core/hle/kernel/memory.h"
 #include "core/hle/kernel/process.h"
 #include "core/loader/title_patches.h"
 #include "core/memory.h"
+#include "video_core/gpu.h"
 
 namespace Loader {
 
@@ -60,6 +63,8 @@ struct TitlePatch {
     /// TitleTuningBit bits the renderer takes while the title runs; a patch of these alone has
     /// no words.
     u32 tuning = 0;
+    /// After a state's load with the patch in the code (TitlePatchesLoaded), or nullptr.
+    void (*loaded)(Core::System& system, const Kernel::Process& process) = nullptr;
 };
 
 // Xenoblade Chronicles 3D (USA). It draws every object of its 3D scene twice, once an eye, into
@@ -335,6 +340,65 @@ constexpr std::array mh4u_buffer_watchers{
     PatchWord{0x00dec320, 0, 0xe92d4070}, PatchWord{0x00dec324, 0, 0xeae127c7},
 };
 
+/// A state's load: the GPU buffers its game holds, as the watchers above would have named them
+/// (a state keeps none, and one saved before the patch went in has never had them named). Each
+/// live buffer object starts with its class's vtable (a destructor stores its base class's there
+/// first): the application's memory is searched for the three, and a buffer of type 0 with its
+/// memory in GPU memory is named filled.
+void Mh4uBuffersLoaded(Core::System& system, const Kernel::Process& process) {
+    constexpr std::array<u32, 3> vtables{0x00e7b070, 0x00e7adfc, 0x00e7ba7c};
+    // Each vtable's destructor where this code has it: another version's are elsewhere.
+    constexpr std::array<u32, 3> destructors{0x0062dac4, 0x00628b2c, 0x00636218};
+    for (std::size_t i = 0; i < vtables.size(); i++) {
+        u32 word = 0;
+        system.Memory().ReadBlock(process, vtables[i] + 4, &word, sizeof(word));
+        if (word != destructors[i]) {
+            LOG_WARNING(Loader, "MH4U: the GPU buffers' vtables are another version's");
+            return;
+        }
+    }
+    const auto region = system.Kernel().GetMemoryRegion(Kernel::MemoryRegion::APPLICATION);
+    auto& memory = system.Memory();
+    const auto word_at = [&](PAddr addr) {
+        const u8* const p = memory.GetPhysicalPointer(addr);
+        u32 word = 0;
+        if (p != nullptr) {
+            std::memcpy(&word, p, sizeof(word));
+        }
+        return word;
+    };
+    u32 named = 0;
+    constexpr u32 Page = Memory::CITRA_PAGE_SIZE;
+    const PAddr begin = Memory::FCRAM_PADDR + region->base;
+    const PAddr end = begin + region->size;
+    for (PAddr page = begin; page < end; page += Page) {
+        const u8* const host = memory.GetPhysicalPointer(page);
+        if (host == nullptr) {
+            continue;
+        }
+        for (u32 at = 0; at < Page; at += 4) {
+            u32 word;
+            std::memcpy(&word, host + at, sizeof(word));
+            if (word != vtables[0] && word != vtables[1] && word != vtables[2]) {
+                continue;
+            }
+            const PAddr object = page + at;
+            if (object + 0x1c > end) {
+                continue;
+            }
+            const u32 type = word_at(object + 0x10) >> 8 & 0xff; // the byte at +0x11
+            const u32 size = word_at(object + 0x14);
+            const VAddr buffer = word_at(object + 0x18);
+            if (type != 0 || size == 0 || size > 0x1000000 || buffer == 0 || (buffer & 3) != 0) {
+                continue;
+            }
+            system.GPU().GameBuffer(buffer, size, 0);
+            named++;
+        }
+    }
+    LOG_INFO(Loader, "MH4U: {} GPU buffers named after the state's load", named);
+}
+
 constexpr u64 XenobladeUsa = 0x000400000F700100;
 constexpr u64 MonsterHunter4UltimateUsa = 0x0004000000126300;
 constexpr u64 MonsterHunterXxJpn = 0x0004000000197100;
@@ -352,7 +416,7 @@ constexpr std::array title_patches{
     TitlePatch{MonsterHunter4UltimateUsa, Translatable("GPU buffers reported"),
                Translatable("The game tells Azahar where its models and textures are and "
                             "when it rewrites them, so Azahar has less to keep track of."),
-               mh4u_buffer_watchers},
+               mh4u_buffer_watchers, nullptr, 0, Mh4uBuffersLoaded},
     // Monster Hunter XX (Japan): the Fast shadows, Per-vertex effect lighting, Parallel geometry,
     // HUD resolution and Even frame pacing options and the geometry shader draws' room; the rest runs as in beta-1.
     // Its frame is drawn as MH4U's (the 3D picture with depth, then the HUD without), so the HUD
@@ -2597,6 +2661,24 @@ u32 TitleTuningOf(u64 title_id) {
         }
     }
     return tuning;
+}
+
+void TitlePatchesLoaded(Core::System& system, const Kernel::Process& process,
+                        const std::vector<bool>& in) {
+    if (process.codeset == nullptr) {
+        return;
+    }
+    const u64 title_id = process.codeset->program_id;
+    std::size_t i = 0;
+    for (const TitlePatch& patch : title_patches) {
+        if (patch.title_id != title_id) {
+            continue;
+        }
+        if (i < in.size() && in[i] && patch.loaded != nullptr) {
+            patch.loaded(system, process);
+        }
+        i++;
+    }
 }
 
 std::vector<bool> ApplyTitlePatches(Core::System& system, const Kernel::Process& process) {

@@ -46,6 +46,14 @@ void SetTitlePatchesTranslator(const char* (*translate)(const char* english));
 std::vector<bool> ApplyTitlePatches(Core::System& system, const Kernel::Process& process);
 
 /**
+ * After a save state's load (ApplyTitlePatches first): the patches that are in the code (`in`,
+ * ApplyTitlePatches' answer) tell the emulator again what their watchers told it before, which the
+ * state does not keep, from the game's memory as the state has it.
+ */
+void TitlePatchesLoaded(Core::System& system, const Kernel::Process& process,
+                        const std::vector<bool>& in);
+
+/**
  * What the player can do when the patches built in for a game do not run on the copy loaded:
  * another region's copy (its product code, `product_code`, the patched one's but for the region's
  * letter: the patches are one title ID's), or the patched title with other code (another

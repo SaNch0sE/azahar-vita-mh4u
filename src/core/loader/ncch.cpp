@@ -414,6 +414,7 @@ void AppLoader_NCCH::ReapplyCodePatch() {
                      code_patch_runs.size());
         }
         title_patches_in = ApplyTitlePatches(system, *process);
+        TitlePatchesLoaded(system, *process, title_patches_in);
         return;
     }
     ASSERT_MSG(false, "code patch: no process of title {:016X} after the state load",
