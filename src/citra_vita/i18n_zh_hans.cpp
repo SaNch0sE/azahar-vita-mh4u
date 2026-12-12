@@ -274,6 +274,7 @@ constexpr std::array table{std::to_array<Translation>({
     {"Memory devices", "存储设备"},
     {"Menu theme", "菜单主题"},
     {"Model files reported", "上报模型文件"},
+    {"GPU buffers reported", "上报 GPU 缓冲区"},
     {"Motion controls", "体感操作"},
     {"Even frame pacing (experimental)", "均匀帧节奏（实验性）"},
     {"Fast shadows", "快速阴影"},
@@ -581,6 +582,9 @@ constexpr std::array table{std::to_array<Translation>({
     {"The game takes turns between two buffers for each frame's GPU commands. With three, it waits"
      " less for the GPU.",
      "游戏轮流使用两个缓冲区存放每帧的 GPU 命令。改用三个后，等待 GPU 的时间更少。"},
+    {"The game tells Azahar where its models and textures are and when it rewrites them, so "
+     "Azahar has less to keep track of.",
+     "游戏会向 Azahar 上报其模型和纹理的位置以及何时重写它们，从而减少 Azahar 需要追踪的内容。"},
     {"The game tells Azahar where the model and texture files it loads are, so Azahar has less to "
      "keep track of.",
      "游戏会向 Azahar 上报所加载的模型和纹理文件的位置，从而减少 Azahar 需要追踪的内容。"},

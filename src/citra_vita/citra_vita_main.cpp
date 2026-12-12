@@ -2732,6 +2732,14 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                              t.resource_bytes / 1048576.0, t.resource_skips[0],
                              t.resource_skips[1], t.resource_skips[2]);
                     LOG_INFO(Frontend,
+                             "perf: game buffers: {} named, {} gone, {} known ({:.1f} MiB); "
+                             "reads inside them not held: textures {}, indices {}, vertices {}; "
+                             "{} locks waited for the GPU, {:.1f} ms",
+                             t.game_buffer_named, t.game_buffer_gone, t.game_buffers,
+                             t.game_buffer_bytes / 1048576.0, t.game_buffer_skips[0],
+                             t.game_buffer_skips[1], t.game_buffer_skips[2], t.game_buffer_waits,
+                             t.game_buffer_wait_us / 1e3);
+                    LOG_INFO(Frontend,
                              "perf: frame buffers: {} reads not held; {} turns waited for the "
                              "GPU, {:.1f} ms",
                              t.frame_buffer_reads, t.frame_buffer_waits,

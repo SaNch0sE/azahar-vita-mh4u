@@ -1602,6 +1602,17 @@ bool RenderThread::HoldRead(PAddr addr, u32 bytes, PageHolds::Kind kind) {
         }
         return false;
     }
+    if (GameBufferRange* const g = InGameBuffer(addr, bytes)) {
+        // Held by its locks and its destructor (GameBuffer), not its pages.
+        g->read_ticket = HoldTicket();
+#ifdef VITA_DIAGNOSTICS
+        CountGameBufferSkip(kind);
+#endif
+        if (kind == PageHolds::Texture) {
+            HoldMoves(addr, bytes);
+        }
+        return false;
+    }
     if (page_holds_on) {
         page_holds.Read(addr, bytes, HoldTicket(), kind);
         SCAN_PHASE(17);
@@ -1615,6 +1626,13 @@ void RenderThread::HoldCopyRead(PAddr addr, u32 bytes, PageHolds::Kind kind) {
         b->read_ticket = HoldTicket();
 #ifdef VITA_DIAGNOSTICS
         frame_buffer_reads.fetch_add(1, std::memory_order_relaxed);
+#endif
+        return;
+    }
+    if (GameBufferRange* const g = InGameBuffer(addr, bytes)) {
+        g->read_ticket = HoldTicket();
+#ifdef VITA_DIAGNOSTICS
+        CountGameBufferSkip(kind);
 #endif
         return;
     }
@@ -1714,21 +1732,102 @@ void RenderThread::WatchFrameBuffer(PAddr addr, u32 size) {
     if (!known) {
         frame_buffers.push_back({addr, addr + size, 0});
     }
-    if (ticket == 0) {
+    WaitReadTicket(ticket);
+}
+
+void RenderThread::WaitReadTicket(u32 ticket) {
+    if (ticket == 0 || InterruptPoll(ticket)) {
         return;
     }
-    if (!InterruptPoll(ticket)) {
+#ifdef VITA_DIAGNOSTICS
+    const auto start = Clock::now();
+#endif
+    // A read held since the last fence has no ticket yet: WaitTicket fences it first.
+    TOOLS_WAIT_SITE(WaitSiteFrameBuffer);
+    WaitTicket(ticket);
+#ifdef VITA_DIAGNOSTICS
+    frame_buffer_waits.fetch_add(1, std::memory_order_relaxed);
+    frame_buffer_wait_us.fetch_add(Since(start), std::memory_order_relaxed);
+#endif
+}
+
+void RenderThread::GameBuffer(PAddr addr, u32 size, u32 event) {
+    static const bool off = SgxdFlag("nogamebuffers");
+    if (off || size == 0) {
+        return;
+    }
+    const PAddr hi = addr + size;
+    // The buffers it overlaps: [first, last).
+    auto first = std::upper_bound(game_buffers.begin(), game_buffers.end(), addr,
+                                  [](PAddr a, const GameBufferRange& o) { return a < o.lo; });
+    if (first != game_buffers.begin() && std::prev(first)->hi > addr) {
+        --first;
+    }
+    auto last = first;
+    u32 ticket = 0;
+    for (; last != game_buffers.end() && last->lo < hi; ++last) {
+        if (last->read_ticket != 0 &&
+            (ticket == 0 || static_cast<s32>(last->read_ticket - ticket) > 0)) {
+            ticket = last->read_ticket;
+        }
+    }
+    last_game_buffer = 0;
+    switch (event) {
+    case GameBufferFilled:
+        // Its own lock waited for the work that read what was there (or its destructor did).
+        first = game_buffers.erase(first, last);
+        game_buffers.insert(first, GameBufferRange{addr, hi, 0});
+#ifdef VITA_DIAGNOSTICS
+        game_buffer_named.fetch_add(1, std::memory_order_relaxed);
+#endif
+        return;
+    case GameBufferWriting: {
 #ifdef VITA_DIAGNOSTICS
         const auto start = Clock::now();
+        const bool waits = ticket != 0 && !InterruptPoll(ticket);
 #endif
-        // A read held since the last fence has no ticket yet: WaitTicket fences it first.
-        TOOLS_WAIT_SITE(WaitSiteFrameBuffer);
-        WaitTicket(ticket);
+        WaitReadTicket(ticket);
+        for (auto it = first; it != last; ++it) {
+            it->read_ticket = 0;
+        }
 #ifdef VITA_DIAGNOSTICS
-        frame_buffer_waits.fetch_add(1, std::memory_order_relaxed);
-        frame_buffer_wait_us.fetch_add(Since(start), std::memory_order_relaxed);
+        if (waits) {
+            game_buffer_waits.fetch_add(1, std::memory_order_relaxed);
+            game_buffer_wait_us.fetch_add(Since(start), std::memory_order_relaxed);
+        }
 #endif
+        return;
     }
+    case GameBufferGone:
+        WaitReadTicket(ticket);
+#ifdef VITA_DIAGNOSTICS
+        game_buffer_gone.fetch_add(static_cast<u32>(last - first), std::memory_order_relaxed);
+#endif
+        game_buffers.erase(first, last);
+        return;
+    default:
+        ASSERT_MSG(false, "render thread: a game buffer's event {}", event);
+    }
+}
+
+RenderThread::GameBufferRange* RenderThread::InGameBuffer(PAddr addr, u32 bytes) {
+    if (game_buffers.empty()) {
+        return nullptr;
+    }
+    auto it = game_buffers.begin() + std::min(last_game_buffer, game_buffers.size() - 1);
+    if (addr < it->lo || addr >= it->hi) {
+        it = std::upper_bound(game_buffers.begin(), game_buffers.end(), addr,
+                              [](PAddr a, const GameBufferRange& o) { return a < o.lo; });
+        if (it == game_buffers.begin()) {
+            return nullptr;
+        }
+        --it;
+        last_game_buffer = static_cast<std::size_t>(it - game_buffers.begin());
+    }
+    if (u64{addr} + bytes > it->hi) {
+        return nullptr;
+    }
+    return &*it;
 }
 
 RenderThread::FrameBuffer* RenderThread::InFrameBuffer(PAddr addr, u32 bytes) {
@@ -1751,6 +1850,9 @@ std::vector<u32> RenderThread::ResourceRanges() const {
 
 void RenderThread::SetResourceRanges(std::span<const u32> words) {
     resources.clear();
+    // Not in states (the buffers a state's game loaded are held page by page, as before).
+    game_buffers.clear();
+    last_game_buffer = 0;
     for (std::size_t i = 0; i + 3 <= words.size(); i += 3) {
         WatchResource(words[i], words[i + 1] - words[i]);
     }
@@ -4376,6 +4478,18 @@ RenderThread::Stats RenderThread::TakeStats() {
     s.frame_buffer_waits = frame_buffer_waits.exchange(0);
     s.frame_buffer_wait_us = frame_buffer_wait_us.exchange(0);
     s.resources = static_cast<u32>(resources.size());
+    s.game_buffers = static_cast<u32>(game_buffers.size());
+    s.game_buffer_bytes = 0;
+    for (const GameBufferRange& g : game_buffers) {
+        s.game_buffer_bytes += g.hi - g.lo;
+    }
+    s.game_buffer_named = game_buffer_named.exchange(0);
+    s.game_buffer_gone = game_buffer_gone.exchange(0);
+    s.game_buffer_waits = game_buffer_waits.exchange(0);
+    s.game_buffer_wait_us = game_buffer_wait_us.exchange(0);
+    for (u32 k = 0; k < 3; k++) {
+        s.game_buffer_skips[k] = game_buffer_skips[k].exchange(0);
+    }
     s.resource_bytes = 0;
     for (const ResourceRange& r : resources) {
         s.resource_bytes += r.hi - r.lo;

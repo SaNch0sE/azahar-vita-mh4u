@@ -256,6 +256,85 @@ constexpr auto xenoblade_frame_buffer_watcher =
     HookedRoutine(PatchWord{0x001193c0, 0xe5c41010, 0xea0d7d66}, // strb r1, [r4, #16] -> b 0x00478960
                   0x00478960, xenoblade_frame_buffer_watcher_routine);
 
+// Monster Hunter 4 Ultimate (USA; the same words with Heavenfall's code). Watchers: MT
+// Framework's vertex, index and texture buffers (byte +0x11 a buffer's type, 0 written in place,
+// 1 and 2 copied in at its unlock; +0x18 its memory, +0x14 its size) tell the emulator of each
+// unlock (filled), lock (about to be written) and destructor (going away): svc 0xF0, events 3, 4
+// and 5, r1 the memory, r2 the size, r3 the class << 8 | the type (VideoCore::GPU::GameBuffer).
+// The GPU's reads inside a filled buffer of type 0 hold no page; a lock and a destructor wait for
+// the work that read it last. The routines lie in the text segment's tail padding (past
+// 0x00dec0c4; Heavenfall's own code starts at 0x00dec784), one each 64 bytes, assembled and
+// linked at these addresses:
+//
+//     push {r0-r3, ip, lr}; ldrb r3, [r0, #17]; orr r3, r3, #CLASS << 8; ldr r1, [r0, #24]
+//     ldr r2, [r0, #20]; mov r0, #EVENT; svc 0xf0; pop {r0-r3, ip, lr}
+//     ROUTINE'S FIRST INSTRUCTION; b ROUTINE + 4
+constexpr std::array mh4u_buffer_watchers{
+    // vertex buffer unlock: b 0x00dec100, the routine there
+    PatchWord{0x0062d920, 0xe92d4070, 0xea1ef9f6},
+    PatchWord{0x00dec100, 0, 0xe92d500f}, PatchWord{0x00dec104, 0, 0xe5d03011},
+    PatchWord{0x00dec108, 0, 0xe3833c01}, PatchWord{0x00dec10c, 0, 0xe5901018},
+    PatchWord{0x00dec110, 0, 0xe5902014}, PatchWord{0x00dec114, 0, 0xe3a00003},
+    PatchWord{0x00dec118, 0, 0xef0000f0}, PatchWord{0x00dec11c, 0, 0xe8bd500f},
+    PatchWord{0x00dec120, 0, 0xe92d4070}, PatchWord{0x00dec124, 0, 0xeae105fe},
+    // index buffer unlock: b 0x00dec140, the routine there
+    PatchWord{0x00628988, 0xe92d4070, 0xea1f0dec},
+    PatchWord{0x00dec140, 0, 0xe92d500f}, PatchWord{0x00dec144, 0, 0xe5d03011},
+    PatchWord{0x00dec148, 0, 0xe3833c02}, PatchWord{0x00dec14c, 0, 0xe5901018},
+    PatchWord{0x00dec150, 0, 0xe5902014}, PatchWord{0x00dec154, 0, 0xe3a00003},
+    PatchWord{0x00dec158, 0, 0xef0000f0}, PatchWord{0x00dec15c, 0, 0xe8bd500f},
+    PatchWord{0x00dec160, 0, 0xe92d4070}, PatchWord{0x00dec164, 0, 0xeae0f208},
+    // texture unlock: b 0x00dec180, the routine there
+    PatchWord{0x00634c38, 0xe92d4070, 0xea1edd50},
+    PatchWord{0x00dec180, 0, 0xe92d500f}, PatchWord{0x00dec184, 0, 0xe5d03011},
+    PatchWord{0x00dec188, 0, 0xe3833c03}, PatchWord{0x00dec18c, 0, 0xe5901018},
+    PatchWord{0x00dec190, 0, 0xe5902014}, PatchWord{0x00dec194, 0, 0xe3a00003},
+    PatchWord{0x00dec198, 0, 0xef0000f0}, PatchWord{0x00dec19c, 0, 0xe8bd500f},
+    PatchWord{0x00dec1a0, 0, 0xe92d4070}, PatchWord{0x00dec1a4, 0, 0xeae122a4},
+    // vertex buffer lock: b 0x00dec1c0, the routine there
+    PatchWord{0x0062d878, 0xe92d4010, 0xea1efa50},
+    PatchWord{0x00dec1c0, 0, 0xe92d500f}, PatchWord{0x00dec1c4, 0, 0xe5d03011},
+    PatchWord{0x00dec1c8, 0, 0xe3833c01}, PatchWord{0x00dec1cc, 0, 0xe5901018},
+    PatchWord{0x00dec1d0, 0, 0xe5902014}, PatchWord{0x00dec1d4, 0, 0xe3a00004},
+    PatchWord{0x00dec1d8, 0, 0xef0000f0}, PatchWord{0x00dec1dc, 0, 0xe8bd500f},
+    PatchWord{0x00dec1e0, 0, 0xe92d4010}, PatchWord{0x00dec1e4, 0, 0xeae105a4},
+    // index buffer lock: b 0x00dec200, the routine there
+    PatchWord{0x006288f4, 0xe92d4010, 0xea1f0e41},
+    PatchWord{0x00dec200, 0, 0xe92d500f}, PatchWord{0x00dec204, 0, 0xe5d03011},
+    PatchWord{0x00dec208, 0, 0xe3833c02}, PatchWord{0x00dec20c, 0, 0xe5901018},
+    PatchWord{0x00dec210, 0, 0xe5902014}, PatchWord{0x00dec214, 0, 0xe3a00004},
+    PatchWord{0x00dec218, 0, 0xef0000f0}, PatchWord{0x00dec21c, 0, 0xe8bd500f},
+    PatchWord{0x00dec220, 0, 0xe92d4010}, PatchWord{0x00dec224, 0, 0xeae0f1b3},
+    // texture lock: b 0x00dec240, the routine there
+    PatchWord{0x0063499c, 0xe92d4010, 0xea1ede27},
+    PatchWord{0x00dec240, 0, 0xe92d500f}, PatchWord{0x00dec244, 0, 0xe5d03011},
+    PatchWord{0x00dec248, 0, 0xe3833c03}, PatchWord{0x00dec24c, 0, 0xe5901018},
+    PatchWord{0x00dec250, 0, 0xe5902014}, PatchWord{0x00dec254, 0, 0xe3a00004},
+    PatchWord{0x00dec258, 0, 0xef0000f0}, PatchWord{0x00dec25c, 0, 0xe8bd500f},
+    PatchWord{0x00dec260, 0, 0xe92d4010}, PatchWord{0x00dec264, 0, 0xeae121cd},
+    // vertex buffer destructor: b 0x00dec280, the routine there
+    PatchWord{0x0062dac4, 0xe92d4070, 0xea1ef9ed},
+    PatchWord{0x00dec280, 0, 0xe92d500f}, PatchWord{0x00dec284, 0, 0xe5d03011},
+    PatchWord{0x00dec288, 0, 0xe3833c01}, PatchWord{0x00dec28c, 0, 0xe5901018},
+    PatchWord{0x00dec290, 0, 0xe5902014}, PatchWord{0x00dec294, 0, 0xe3a00005},
+    PatchWord{0x00dec298, 0, 0xef0000f0}, PatchWord{0x00dec29c, 0, 0xe8bd500f},
+    PatchWord{0x00dec2a0, 0, 0xe92d4070}, PatchWord{0x00dec2a4, 0, 0xeae10607},
+    // index buffer destructor: b 0x00dec2c0, the routine there
+    PatchWord{0x00628b2c, 0xe92d4070, 0xea1f0de3},
+    PatchWord{0x00dec2c0, 0, 0xe92d500f}, PatchWord{0x00dec2c4, 0, 0xe5d03011},
+    PatchWord{0x00dec2c8, 0, 0xe3833c02}, PatchWord{0x00dec2cc, 0, 0xe5901018},
+    PatchWord{0x00dec2d0, 0, 0xe5902014}, PatchWord{0x00dec2d4, 0, 0xe3a00005},
+    PatchWord{0x00dec2d8, 0, 0xef0000f0}, PatchWord{0x00dec2dc, 0, 0xe8bd500f},
+    PatchWord{0x00dec2e0, 0, 0xe92d4070}, PatchWord{0x00dec2e4, 0, 0xeae0f211},
+    // texture destructor: b 0x00dec300, the routine there
+    PatchWord{0x00636244, 0xe92d4070, 0xea1ed82d},
+    PatchWord{0x00dec300, 0, 0xe92d500f}, PatchWord{0x00dec304, 0, 0xe5d03011},
+    PatchWord{0x00dec308, 0, 0xe3833c03}, PatchWord{0x00dec30c, 0, 0xe5901018},
+    PatchWord{0x00dec310, 0, 0xe5902014}, PatchWord{0x00dec314, 0, 0xe3a00005},
+    PatchWord{0x00dec318, 0, 0xef0000f0}, PatchWord{0x00dec31c, 0, 0xe8bd500f},
+    PatchWord{0x00dec320, 0, 0xe92d4070}, PatchWord{0x00dec324, 0, 0xeae127c7},
+};
+
 constexpr u64 XenobladeUsa = 0x000400000F700100;
 constexpr u64 MonsterHunter4UltimateUsa = 0x0004000000126300;
 constexpr u64 MonsterHunterXxJpn = 0x0004000000197100;
@@ -270,6 +349,10 @@ constexpr std::array title_patches{
                std::span<const PatchWord>{}, nullptr, TuningGeometryBatches | TuningHiddenScreen | TuningHudScale |
                    TuningEvenPacing | TuningKeepMovedPages | TuningFastShadows |
                    TuningPvEffectLighting},
+    TitlePatch{MonsterHunter4UltimateUsa, Translatable("GPU buffers reported"),
+               Translatable("The game tells Azahar where its models and textures are and "
+                            "when it rewrites them, so Azahar has less to keep track of."),
+               mh4u_buffer_watchers},
     // Monster Hunter XX (Japan): the Fast shadows, Per-vertex effect lighting, Parallel geometry,
     // HUD resolution and Even frame pacing options and the geometry shader draws' room; the rest runs as in beta-1.
     // Its frame is drawn as MH4U's (the 3D picture with depth, then the HUD without), so the HUD

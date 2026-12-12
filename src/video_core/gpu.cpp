@@ -274,6 +274,15 @@ void GPU::WatchResource(VAddr addr, u32 size) {
     }
 }
 
+void GPU::GameBuffer(VAddr addr, u32 size, u32 event) {
+    if (addr == 0 || size == 0) {
+        return;
+    }
+    if (const std::optional<PAddr> paddr = VirtualToPhysicalAddress(addr, size)) {
+        impl->render->GameBuffer(*paddr, size, event);
+    }
+}
+
 void GPU::WatchFrameBuffer(VAddr addr, u32 size) {
     const std::optional<PAddr> paddr = VirtualToPhysicalAddress(addr, size);
     ASSERT_MSG(paddr.has_value(), "a frame buffer outside GPU memory: {:#010x}+{:#x}", addr, size);

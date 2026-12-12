@@ -86,6 +86,10 @@ public:
     /// emulator holds no page for the GPU's reads inside it, and waits here for the work that
     /// read it last (RenderThread::WatchFrameBuffer).
     void WatchFrameBuffer(VAddr addr, u32 size);
+    /// A GPU buffer of the game's at `addr`, `size` bytes, from a title patch's watchers: `event`
+    /// 0 filled (its unlock), 1 about to be written (its lock), 2 going away (its destructor)
+    /// (RenderThread::GameBuffer). Outside GPU memory it is not the GPU's.
+    void GameBuffer(VAddr addr, u32 size, u32 event);
 
     /// Executes the provided GSP command.
     Result Execute(const Service::GSP::Command& command);

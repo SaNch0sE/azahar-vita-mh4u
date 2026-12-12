@@ -2455,6 +2455,18 @@ void SVC::Watch() {
     case 2: // The frame's buffer at r1, r2 bytes, written from now on.
         system.GPU().WatchFrameBuffer(GetReg(1), GetReg(2));
         break;
+    case 3: // A GPU buffer at r1, r2 bytes, filled (its unlock); r3 its class << 8 | its type.
+        // Type 0 alone: the others' data is copied into the buffer past the unlock's start.
+        if ((GetReg(3) & 0xff) == 0) {
+            system.GPU().GameBuffer(GetReg(1), GetReg(2), 0);
+        }
+        break;
+    case 4: // The same, about to be written (its lock).
+        system.GPU().GameBuffer(GetReg(1), GetReg(2), 1);
+        break;
+    case 5: // The same, going away (its destructor).
+        system.GPU().GameBuffer(GetReg(1), GetReg(2), 2);
+        break;
     default:
         ASSERT_MSG(false, "svc 0xF0: a watcher's event {} (r1 {:08x}, r2 {:08x})", event,
                    GetReg(1), GetReg(2));

@@ -98,7 +98,8 @@ public:
         WaitSiteHeldPage,    ///< a guest access to a page queued GPU work holds
         WaitSiteMove,        ///< a store to a page a move to CDRAM may copy
         WaitSiteGpuRead,     ///< a read of the guest's for the GPU (GpuRead)
-        WaitSiteFrameBuffer, ///< a watched frame buffer the GPU still uses (WatchFrameBuffer)
+        WaitSiteFrameBuffer, ///< a watched frame or game buffer the GPU still uses (WatchFrameBuffer,
+                             ///< GameBuffer)
         WaitSiteVersions,    ///< a page's versions let go of (page_holds.wait_ticket)
         WaitSiteGpuWrites,   ///< the GPU's writes to guest memory (WaitForGpuWrites)
         WaitSiteOther,
@@ -156,6 +157,14 @@ public:
     /// A buffer of the game's per-frame command lists and vertices: the GPU's reads inside it hold no
     /// page, and the guest waits at its turn for the work that read it last.
     void WatchFrameBuffer(PAddr addr, u32 size);
+    /// A GPU buffer of the game's, from a title patch's watchers (VideoCore::GPU::GameBuffer):
+    /// GameBufferFilled, its unlock (the GPU's reads inside it hold no page; it keeps the ticket of
+    /// the work that read it last), GameBufferWriting, its lock (the guest waits for that work
+    /// before it writes), or GameBufferGone, its destructor (the same wait, and it is forgotten).
+    static constexpr u32 GameBufferFilled = 0;
+    static constexpr u32 GameBufferWriting = 1;
+    static constexpr u32 GameBufferGone = 2;
+    void GameBuffer(PAddr addr, u32 size, u32 event);
     [[nodiscard]] std::vector<u32> ResourceRanges() const;
     void SetResourceRanges(std::span<const u32> words);
 
@@ -386,6 +395,13 @@ public:
         u32 resources;
         u64 resource_bytes;
         std::array<u32, 3> resource_skips;
+        u32 game_buffers;
+        u64 game_buffer_bytes;
+        u32 game_buffer_named;
+        u32 game_buffer_gone;
+        u32 game_buffer_waits;
+        u64 game_buffer_wait_us;
+        std::array<u32, 3> game_buffer_skips;
         u32 frame_buffer_reads;
         u32 frame_buffer_waits;
         u64 frame_buffer_wait_us;
@@ -587,10 +603,33 @@ private:
     std::vector<FrameBuffer> frame_buffers;
     [[nodiscard]] FrameBuffer* InFrameBuffer(PAddr addr, u32 bytes);
     [[nodiscard]] bool InResource(PAddr addr, u32 bytes);
+    struct GameBufferRange {
+        PAddr lo;
+        PAddr hi;
+        u32 read_ticket; ///< the work that read it last, 0 none since its last write
+    };
+    /// By address, none overlapping another.
+    std::vector<GameBufferRange> game_buffers;
+    std::size_t last_game_buffer{};
+    [[nodiscard]] GameBufferRange* InGameBuffer(PAddr addr, u32 bytes);
+    /// The guest waits until the work of `ticket` (0: none) is done.
+    void WaitReadTicket(u32 ticket);
 #ifdef VITA_DIAGNOSTICS
     std::atomic<u32> resource_named{};
     std::atomic<u32> resource_gone{};
     std::array<std::atomic<u32>, 3> resource_skips{};
+    std::atomic<u32> game_buffer_named{};
+    std::atomic<u32> game_buffer_gone{};
+    std::atomic<u32> game_buffer_waits{};
+    std::atomic<u64> game_buffer_wait_us{};
+    std::array<std::atomic<u32>, 3> game_buffer_skips{}; ///< textures, indices, vertices
+    void CountGameBufferSkip(PageHolds::Kind kind) {
+        const int k = kind == PageHolds::Texture ? 0 : kind == PageHolds::Index ? 1
+                      : kind == PageHolds::Vertex ? 2 : -1;
+        if (k >= 0) {
+            game_buffer_skips[k].fetch_add(1, std::memory_order_relaxed);
+        }
+    }
     std::atomic<u32> frame_buffer_reads{};
     std::atomic<u32> frame_buffer_waits{};
     std::atomic<u64> frame_buffer_wait_us{};
