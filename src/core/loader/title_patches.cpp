@@ -399,6 +399,110 @@ void Mh4uBuffersLoaded(Core::System& system, const Kernel::Process& process) {
     LOG_INFO(Loader, "MH4U: {} GPU buffers named after the state's load", named);
 }
 
+// MH4U with the Heavenfall mod: each update, the mod looks up every live object's hash (its first
+// word) in a 107-entry table at 0x0113527c, one entry after another (the loop at 0x0113f888, about
+// 5% of the game's time in the forest). Most objects are in no entry and walk all 107. A bitmap of
+// the table's hashes, bit (hash & 0x7ff), sends those straight to the next object; a set bit goes
+// on to the mod's own search, so the result is the same. The table is checked to be as the bitmap
+// was made from. Assembled and linked at these addresses (the filter in the text segment's tail
+// padding, after the buffer watchers):
+//
+//     mov ip, r4, lsl #21; mov ip, ip, lsr #26; adr r5, bitmap; ldr r5, [r5, ip, lsl #2]
+//     and ip, r4, #31; mov r5, r5, lsr ip; tst r5, #1; beq 0x0113f810; b 0x0113f894
+//     bitmap: 64 words
+constexpr std::array mh4u_heavenfall_object_filter{
+    // the search's branch: b 0x00dec340, the filter there
+    PatchWord{0x0113f80c, 0x1a000020, 0x1af2b2cb},
+    // the filter
+    PatchWord{0x00dec340, 0, 0xe1a0ca84}, PatchWord{0x00dec344, 0, 0xe1a0cd2c},
+    PatchWord{0x00dec348, 0, 0xe28f5014}, PatchWord{0x00dec34c, 0, 0xe795510c},
+    PatchWord{0x00dec350, 0, 0xe204c01f}, PatchWord{0x00dec354, 0, 0xe1a05c35},
+    PatchWord{0x00dec358, 0, 0xe3150001}, PatchWord{0x00dec35c, 0, 0x0a0d4d2b},
+    PatchWord{0x00dec360, 0, 0xea0d4d4b},
+    // the bitmap: bit (hash & 0x7ff) set for each hash in the table
+    PatchWord{0x00dec368, 0, 0x00008100}, PatchWord{0x00dec370, 0, 0x00000400},
+    PatchWord{0x00dec378, 0, 0x00000010}, PatchWord{0x00dec37c, 0, 0x00000020},
+    PatchWord{0x00dec384, 0, 0x40410000}, PatchWord{0x00dec388, 0, 0x80100002},
+    PatchWord{0x00dec38c, 0, 0x21200400}, PatchWord{0x00dec390, 0, 0x20000000},
+    PatchWord{0x00dec394, 0, 0x00802000}, PatchWord{0x00dec398, 0, 0x20000020},
+    PatchWord{0x00dec39c, 0, 0x00000808}, PatchWord{0x00dec3a0, 0, 0x00000800},
+    PatchWord{0x00dec3a4, 0, 0x44a00000}, PatchWord{0x00dec3ac, 0, 0x00000800},
+    PatchWord{0x00dec3b0, 0, 0x00004840}, PatchWord{0x00dec3b4, 0, 0x00000002},
+    PatchWord{0x00dec3b8, 0, 0x20000800}, PatchWord{0x00dec3bc, 0, 0x20000000},
+    PatchWord{0x00dec3c0, 0, 0x21000000}, PatchWord{0x00dec3c4, 0, 0x04010000},
+    PatchWord{0x00dec3c8, 0, 0x88002800}, PatchWord{0x00dec3d0, 0, 0x00000080},
+    PatchWord{0x00dec3d8, 0, 0x08008410}, PatchWord{0x00dec3dc, 0, 0x04000320},
+    PatchWord{0x00dec3e0, 0, 0x00800000}, PatchWord{0x00dec3e4, 0, 0x80000000},
+    PatchWord{0x00dec3ec, 0, 0x00000006}, PatchWord{0x00dec3f0, 0, 0x10040001},
+    PatchWord{0x00dec3f8, 0, 0x00080000}, PatchWord{0x00dec3fc, 0, 0x40110000},
+    PatchWord{0x00dec400, 0, 0x00400000}, PatchWord{0x00dec404, 0, 0x02000000},
+    PatchWord{0x00dec408, 0, 0x02000200}, PatchWord{0x00dec40c, 0, 0x40001800},
+    PatchWord{0x00dec410, 0, 0x00000400}, PatchWord{0x00dec418, 0, 0x00008001},
+    PatchWord{0x00dec41c, 0, 0x04000100}, PatchWord{0x00dec420, 0, 0x00200000},
+    PatchWord{0x00dec424, 0, 0x00000010}, PatchWord{0x00dec428, 0, 0x28000000},
+    PatchWord{0x00dec42c, 0, 0x20060000}, PatchWord{0x00dec430, 0, 0x000000c0},
+    PatchWord{0x00dec434, 0, 0x80008000}, PatchWord{0x00dec438, 0, 0x00000808},
+    PatchWord{0x00dec43c, 0, 0x40c00000}, PatchWord{0x00dec440, 0, 0x08130100},
+    PatchWord{0x00dec448, 0, 0x00000004}, PatchWord{0x00dec44c, 0, 0x00000402},
+    PatchWord{0x00dec450, 0, 0x00410000}, PatchWord{0x00dec458, 0, 0x00100000},
+    PatchWord{0x00dec45c, 0, 0x10028800},
+    // the table the bitmap was made from, unchanged
+    PatchWord{0x0113527c, 0xcf5f563b, 0xcf5f563b}, PatchWord{0x0113528c, 0x13d9e97d, 0x13d9e97d},
+    PatchWord{0x0113529c, 0x64ded9eb, 0x64ded9eb}, PatchWord{0x011352ac, 0x8dbd7cde, 0x8dbd7cde},
+    PatchWord{0x011352bc, 0x1ea5f3af, 0x1ea5f3af}, PatchWord{0x011352cc, 0xe6e5fed7, 0xe6e5fed7},
+    PatchWord{0x011352dc, 0xde21b86a, 0xde21b86a}, PatchWord{0x011352ec, 0x1fffa3c8, 0x1fffa3c8},
+    PatchWord{0x011352fc, 0xcc13b6d6, 0xcc13b6d6}, PatchWord{0x0113530c, 0xfdee9b2b, 0xfdee9b2b},
+    PatchWord{0x0113531c, 0x48490e8f, 0x48490e8f}, PatchWord{0x0113532c, 0x877c102f, 0x877c102f},
+    PatchWord{0x0113533c, 0xddcef529, 0xddcef529}, PatchWord{0x0113534c, 0x1218bda0, 0x1218bda0},
+    PatchWord{0x0113535c, 0x48d756e8, 0x48d756e8}, PatchWord{0x0113536c, 0x27c4e667, 0x27c4e667},
+    PatchWord{0x0113537c, 0x50c3d6f1, 0x50c3d6f1}, PatchWord{0x0113538c, 0xde1ac958, 0xde1ac958},
+    PatchWord{0x0113539c, 0x683cbe5d, 0x683cbe5d}, PatchWord{0x011353ac, 0x44cf8add, 0x44cf8add},
+    PatchWord{0x011353bc, 0xad6d0df5, 0xad6d0df5}, PatchWord{0x011353cc, 0xce2843a4, 0xce2843a4},
+    PatchWord{0x011353dc, 0xfae201a5, 0xfae201a5}, PatchWord{0x011353ec, 0xbc399cb3, 0xbc399cb3},
+    PatchWord{0x011353fc, 0x4ec197cf, 0x4ec197cf}, PatchWord{0x0113540c, 0x6ee83776, 0x6ee83776},
+    PatchWord{0x0113541c, 0x9ef5ebf7, 0x9ef5ebf7}, PatchWord{0x0113542c, 0x8c6123aa, 0x8c6123aa},
+    PatchWord{0x0113543c, 0x6502869f, 0x6502869f}, PatchWord{0x0113544c, 0x4bc232ab, 0x4bc232ab},
+    PatchWord{0x0113545c, 0x0fb36ede, 0x0fb36ede}, PatchWord{0x0113546c, 0x99c7b94a, 0x99c7b94a},
+    PatchWord{0x0113547c, 0x33c8ba4b, 0x33c8ba4b}, PatchWord{0x0113548c, 0xab3d9121, 0xab3d9121},
+    PatchWord{0x0113549c, 0x0b9c2934, 0x0b9c2934}, PatchWord{0x011354ac, 0xdf357afd, 0xdf357afd},
+    PatchWord{0x011354bc, 0xa8324a6b, 0xa8324a6b}, PatchWord{0x011354cc, 0x1a2833da, 0x1a2833da},
+    PatchWord{0x011354dc, 0x68011828, 0x68011828}, PatchWord{0x011354ec, 0xd810c652, 0xd810c652},
+    PatchWord{0x011354fc, 0x8620ef41, 0x8620ef41}, PatchWord{0x0113550c, 0x1f29befb, 0x1f29befb},
+    PatchWord{0x0113551c, 0xea26a4d0, 0xea26a4d0}, PatchWord{0x0113552c, 0xa5673217, 0xa5673217},
+    PatchWord{0x0113553c, 0xbf390197, 0xbf390197}, PatchWord{0x0113554c, 0x0815b31a, 0x0815b31a},
+    PatchWord{0x0113555c, 0x55f5cd19, 0x55f5cd19}, PatchWord{0x0113556c, 0x4fb0ea15, 0x4fb0ea15},
+    PatchWord{0x0113557c, 0x46c1695d, 0x46c1695d}, PatchWord{0x0113558c, 0x31c659cb, 0x31c659cb},
+    PatchWord{0x0113559c, 0x696e6ef4, 0x696e6ef4}, PatchWord{0x011355ac, 0x274f57d1, 0x274f57d1},
+    PatchWord{0x011355bc, 0x91f58910, 0x91f58910}, PatchWord{0x011355cc, 0x364a63c9, 0x364a63c9},
+    PatchWord{0x011355dc, 0x33a120c5, 0x33a120c5}, PatchWord{0x011355ec, 0x7ccd06a3, 0x7ccd06a3},
+    PatchWord{0x011355fc, 0x8a6b69c3, 0x8a6b69c3}, PatchWord{0x0113560c, 0xfd6c5955, 0xfd6c5955},
+    PatchWord{0x0113561c, 0xdd0a6367, 0xdd0a6367}, PatchWord{0x0113562c, 0x0bce347c, 0x0bce347c},
+    PatchWord{0x0113563c, 0xbd74eabd, 0xbd74eabd}, PatchWord{0x0113564c, 0x4ea87a1a, 0x4ea87a1a},
+    PatchWord{0x0113565c, 0xd671518d, 0xd671518d}, PatchWord{0x0113566c, 0x042f1f70, 0x042f1f70},
+    PatchWord{0x0113567c, 0xa6ea0a6e, 0xa6ea0a6e}, PatchWord{0x0113568c, 0xd1ed3af8, 0xd1ed3af8},
+    PatchWord{0x0113569c, 0x5087254c, 0x5087254c}, PatchWord{0x011356ac, 0x278015da, 0x278015da},
+    PatchWord{0x011356bc, 0xbe894460, 0xbe894460}, PatchWord{0x011356cc, 0xc98e74f6, 0xc98e74f6},
+    PatchWord{0x011356dc, 0x4940cb10, 0x4940cb10}, PatchWord{0x011356ec, 0xe1ed6c41, 0xe1ed6c41},
+    PatchWord{0x011356fc, 0x1930056a, 0x1930056a}, PatchWord{0x0113570c, 0x5aa5be3d, 0x5aa5be3d},
+    PatchWord{0x0113571c, 0x2da28eab, 0x2da28eab}, PatchWord{0x0113572c, 0xee1903bb, 0xee1903bb},
+    PatchWord{0x0113573c, 0x1e15455e, 0x1e15455e}, PatchWord{0x0113574c, 0x691275c8, 0x691275c8},
+    PatchWord{0x0113575c, 0xf01b2472, 0xf01b2472}, PatchWord{0x0113576c, 0x070e741f, 0x070e741f},
+    PatchWord{0x0113577c, 0x991e332d, 0x991e332d}, PatchWord{0x0113578c, 0x2c2327dc, 0x2c2327dc},
+    PatchWord{0x0113579c, 0x5b24174a, 0x5b24174a}, PatchWord{0x011357ac, 0xc22d46f0, 0xc22d46f0},
+    PatchWord{0x011357bc, 0xb52a7666, 0xb52a7666}, PatchWord{0x011357cc, 0x2b4ee3c5, 0x2b4ee3c5},
+    PatchWord{0x011357dc, 0x1d91c604, 0x1d91c604}, PatchWord{0x011357ec, 0xc6efb651, 0xc6efb651},
+    PatchWord{0x011357fc, 0xc78bc13f, 0xc78bc13f}, PatchWord{0x0113580c, 0xbf6199bd, 0xbf6199bd},
+    PatchWord{0x0113581c, 0x3759bfcb, 0x3759bfcb}, PatchWord{0x0113582c, 0xaa4cb539, 0xaa4cb539},
+    PatchWord{0x0113583c, 0xdd4b85af, 0xdd4b85af}, PatchWord{0x0113584c, 0xa45bbb3f, 0xa45bbb3f},
+    PatchWord{0x0113585c, 0xfac6b54b, 0xfac6b54b}, PatchWord{0x0113586c, 0xd26c8a66, 0xd26c8a66},
+    PatchWord{0x0113587c, 0x337fea1e, 0x337fea1e}, PatchWord{0x0113588c, 0xa9aa0b3b, 0xa9aa0b3b},
+    PatchWord{0x0113589c, 0x30a35a81, 0x30a35a81}, PatchWord{0x011358ac, 0x47a46a17, 0x47a46a17},
+    PatchWord{0x011358bc, 0xd9c0ffb4, 0xd9c0ffb4}, PatchWord{0x011358cc, 0xaec7cf22, 0xaec7cf22},
+    PatchWord{0x011358dc, 0x8824a0a4, 0x8824a0a4}, PatchWord{0x011358ec, 0x112df11e, 0x112df11e},
+    PatchWord{0x011358fc, 0x5547dcd4, 0x5547dcd4}, PatchWord{0x0113590c, 0x2240ec42, 0x2240ec42},
+    PatchWord{0x0113591c, 0x3fdfb116, 0x3fdfb116}, PatchWord{0x0113592c, 0x00000000, 0x00000000},
+};
+
 constexpr u64 XenobladeUsa = 0x000400000F700100;
 constexpr u64 MonsterHunter4UltimateUsa = 0x0004000000126300;
 constexpr u64 MonsterHunterXxJpn = 0x0004000000197100;
@@ -417,6 +521,10 @@ constexpr std::array title_patches{
                Translatable("The game tells Azahar where its models and textures are and "
                             "when it rewrites them, so Azahar has less to keep track of."),
                mh4u_buffer_watchers, nullptr, 0, Mh4uBuffersLoaded},
+    TitlePatch{MonsterHunter4UltimateUsa, Translatable("Heavenfall object search"),
+               Translatable("With the Heavenfall mod, its search of a table for each object skips "
+                            "the objects the table cannot hold, with the same result."),
+               mh4u_heavenfall_object_filter},
     // Monster Hunter XX (Japan): the Fast shadows, Per-vertex effect lighting, Parallel geometry,
     // HUD resolution and Even frame pacing options and the geometry shader draws' room; the rest runs as in beta-1.
     // Its frame is drawn as MH4U's (the 3D picture with depth, then the HUD without), so the HUD
