@@ -178,6 +178,11 @@ VitaNativeCensus TakeVitaNativeCensus();
 
 /// How the kernel module's tables map `va` on each core, for a fault's report and `tables`.
 std::vector<std::string> ModuleTablesAt(u32 va);
+#ifdef VITA_DIAGNOSTICS
+/// `guestpcs`: the guest PCs the timer's exits stopped at since the last call (an even sample of
+/// the game's own code over time), the most often hit 64-byte spots, "core:pc count".
+std::string TakeGuestPcs();
+#endif
 
 class ARM_VitaNative final : public ARM_Interface {
 public:

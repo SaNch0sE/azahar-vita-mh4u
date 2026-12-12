@@ -48,6 +48,12 @@
 
 namespace Core {
 
+#ifdef VITA_DIAGNOSTICS
+namespace {
+void NoteGuestPc(u32 core, u32 pc);
+} // namespace
+#endif
+
 namespace {
 
 #ifdef VITA_DIAGNOSTICS
@@ -3896,6 +3902,9 @@ bool ARM_VitaNative::RunSliceOnce(u64 quantum_ns) {
         return !break_flag && !stop_requested;
 
     case AZAHAR_EXIT_TIMER:
+#ifdef VITA_DIAGNOSTICS
+        NoteGuestPc(GetID(), run.ctx.r[15]);
+#endif
         // A thread in an svc or VFP thunk runs on until it leaves: the thunk's words hold its registers.
         if (InThunkArea(run.ctx.r[15])) {
             upcall_again = true;
@@ -4907,6 +4916,42 @@ u32 ARM_VitaNative::AccessReach(u32 pc) const {
         return Single;
     }
 }
+
+#ifdef VITA_DIAGNOSTICS
+namespace {
+std::mutex guest_pcs_lock;
+std::unordered_map<u64, u32> guest_pcs;
+u32 guest_pc_samples = 0;
+void NoteGuestPc(u32 core, u32 pc) {
+    static const bool on = SgxdRenderer::SgxdFlag("guestpcs");
+    if (!on) {
+        return;
+    }
+    std::scoped_lock lk{guest_pcs_lock};
+    guest_pcs[(u64{core} << 32) | (pc & ~63u)]++;
+    guest_pc_samples++;
+}
+} // namespace
+
+std::string TakeGuestPcs() {
+    std::vector<std::pair<u64, u32>> all;
+    u32 samples;
+    {
+        std::scoped_lock lk{guest_pcs_lock};
+        all.assign(guest_pcs.begin(), guest_pcs.end());
+        guest_pcs.clear();
+        samples = std::exchange(guest_pc_samples, 0u);
+    }
+    std::sort(all.begin(), all.end(),
+              [](const auto& x, const auto& y) { return x.second > y.second; });
+    std::string out = fmt::format("{} samples:", samples);
+    for (std::size_t i = 0; i < all.size() && i < 20; i++) {
+        out += fmt::format(" {}:{:08x} {}", all[i].first >> 32, static_cast<u32>(all[i].first),
+                           all[i].second);
+    }
+    return out;
+}
+#endif
 
 std::vector<std::string> ModuleTablesAt(u32 va) {
     AzaharVaReport t{};

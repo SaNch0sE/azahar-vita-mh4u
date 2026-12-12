@@ -2431,6 +2431,10 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                     }
                     LOG_INFO(Frontend, "perf: thread ms: {}", line);
                 }
+                static const bool guest_pcs = SgxdRenderer::SgxdFlag("guestpcs");
+                if (guest_pcs) {
+                    LOG_INFO(Frontend, "perf: guest pcs: {}", Core::TakeGuestPcs());
+                }
                 static const bool loop_times = SgxdRenderer::SgxdFlag("looptimes");
                 if (loop_times) {
                     u64 calls = 0;
