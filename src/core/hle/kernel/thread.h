@@ -97,6 +97,9 @@ public:
 
     virtual bool DoTimeLimit(Thread* thread) = 0;
 
+    /// Core 1 has no thread to run.
+    virtual void CoreIdle() = 0;
+
     /// The limiter's state for the diagnostics' thread dump.
     [[nodiscard]] virtual std::string DebugState() const = 0;
 };
@@ -115,6 +118,10 @@ public:
 
     bool DoTimeLimit(Thread* thread) override;
 
+    /// With no thread asleep for the limit, the next state change needs no event: nothing runs
+    /// to be stopped, nothing sleeps to be woken.
+    void CoreIdle() override;
+
     [[nodiscard]] std::string DebugState() const override;
 
 private:
@@ -125,7 +132,13 @@ private:
 
     void OnTick(s64 cycles_late);
 
-    void ChangeState(s64 cycles_late);
+    /// The SYS part of each period, in core 1's ticks (the period starts with it).
+    [[nodiscard]] u64 SysTicks() const;
+    /// The state at core 1's time now; the ticks to its next change go to `to_change`.
+    SchedState StateNow(u64& to_change) const;
+    /// The tick event at the state's next change, if not queued: a thread the limit applies to
+    /// runs or sleeps on core 1. With none there the state needs no event; it follows the clock.
+    void ArmTick(u64 to_change);
 
     void WakeupSleepingThreads();
 
@@ -137,8 +150,13 @@ private:
     bool ready = false;
     bool active = false;
     Core1CpuTime app_cpu_time = Core1CpuTime::PREEMPTION_DISABLED;
+    /// The state at the last look (StateNow), for the savestate and the thread dump.
     SchedState curr_state{};
     std::queue<u32> sleeping_thread_ids;
+    /// Core 1's ticks where a period starts (a SYS part, then an APP part), and whether the tick
+    /// event is queued. Not in savestates: a load takes them from the state and the timer.
+    u64 origin{};
+    bool armed = false;
 
     friend class boost::serialization::access;
     template <class Archive>

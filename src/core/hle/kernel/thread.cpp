@@ -253,6 +253,9 @@ Thread* ThreadManager::PopNextReadyThread() {
             // If the thread is time limited, select the next one
             continue;
         }
+        if (core_id == 1 && !next) {
+            GetCpuLimiter()->CoreIdle();
+        }
 
         break;
     }
@@ -722,7 +725,8 @@ void CpuLimiterMulti::Start() {
     }
     ready = true;
     active = false;
-    curr_state = SchedState::APP; // So that ChangeState starts with SYS
+    curr_state = SchedState::SYS;
+    armed = false;
     app_cpu_time = Core1CpuTime::PREEMPTION_DISABLED;
 }
 
@@ -733,6 +737,7 @@ void CpuLimiterMulti::End() {
     ready = false;
     active = false;
     kernel.timing.UnscheduleEvent(tick_event, 0);
+    armed = false;
     WakeupSleepingThreads();
 }
 
@@ -748,20 +753,46 @@ void CpuLimiterMulti::UpdateAppCpuLimit() {
         // No preemption, disable event
         active = false;
         kernel.timing.UnscheduleEvent(tick_event, 0);
+        armed = false;
         WakeupSleepingThreads();
     } else {
-        // Start preempting, enable event
-        if (active) {
-            // If we were active already, unschedule first
-            // so that the event is not scheduled twice.
-            // We could just not call ChangeState instead,
-            // but this allows adjusting the timing of the
-            // event sooner.
-            kernel.timing.UnscheduleEvent(tick_event, 0);
-        }
+        // Start preempting: a period starts now with its SYS part. Its changes need the tick
+        // event only while a thread the limit applies to runs or sleeps on core 1 (ArmTick).
+        kernel.timing.UnscheduleEvent(tick_event, 0);
+        armed = false;
         active = true;
-        ChangeState(0);
+        origin = kernel.timing.GetTimer(1)->GetTicks();
+        u64 to_change = 0;
+        curr_state = StateNow(to_change);
+        if (!sleeping_thread_ids.empty()) {
+            ArmTick(to_change);
+        }
     }
+}
+
+u64 CpuLimiterMulti::SysTicks() const {
+    const s64 app = base_tick_interval * (app_cpu_time / 100.f);
+    return base_tick_interval - static_cast<u64>(std::clamp<s64>(app, 0, base_tick_interval));
+}
+
+CpuLimiterMulti::SchedState CpuLimiterMulti::StateNow(u64& to_change) const {
+    const u64 now = kernel.timing.GetTimer(1)->GetTicks();
+    const u64 at = now > origin ? (now - origin) % base_tick_interval : 0;
+    const u64 sys = SysTicks();
+    if (at < sys) {
+        to_change = sys - at;
+        return SchedState::SYS;
+    }
+    to_change = base_tick_interval - at;
+    return SchedState::APP;
+}
+
+void CpuLimiterMulti::ArmTick(u64 to_change) {
+    if (armed) {
+        return;
+    }
+    armed = true;
+    kernel.timing.ScheduleEvent(static_cast<s64>(std::max<u64>(to_change, 1)), tick_event, 0, 1);
 }
 
 bool CpuLimiterMulti::DoTimeLimit(Thread* thread) {
@@ -775,6 +806,12 @@ bool CpuLimiterMulti::DoTimeLimit(Thread* thread) {
         // The thread is excempted from preemption
         return false;
     }
+
+    // The state at core 1's time; the tick event at its next change, so a thread of the wrong
+    // part is stopped (the reschedule after the event) or woken (OnTick) there.
+    u64 to_change = 0;
+    curr_state = StateNow(to_change);
+    ArmTick(to_change);
 
     // On real hardware, the kernel uses a KPreemptionTimer to determine if a
     // thread needs to be time limited. This properly uses the resource limit
@@ -792,27 +829,20 @@ bool CpuLimiterMulti::DoTimeLimit(Thread* thread) {
     return false;
 }
 
-void CpuLimiterMulti::OnTick(s64 cycles_late) {
-    WakeupSleepingThreads();
-    // One tick at a time: a second one on the timer (two were queued in savestates made before
-    // the limit's changes went to this host) ends here, the other goes on.
-    if (kernel.timing.GetTimer(1)->EventCount(tick_event) != 0) {
-        return;
+void CpuLimiterMulti::CoreIdle() {
+    if (armed && sleeping_thread_ids.empty()) {
+        kernel.timing.UnscheduleEvent(tick_event, 0);
+        armed = false;
     }
-    ChangeState(cycles_late);
 }
 
-void CpuLimiterMulti::ChangeState(s64 cycles_late) {
-    curr_state = (curr_state == SchedState::SYS) ? SchedState::APP : SchedState::SYS;
-
-    s64 next_timer = base_tick_interval * (app_cpu_time / 100.f);
-    if (curr_state == SchedState::SYS) {
-        next_timer = base_tick_interval - next_timer;
-    }
-    if (next_timer > cycles_late) {
-        next_timer -= cycles_late;
-    }
-    kernel.timing.ScheduleEvent(next_timer, tick_event, 0, 1);
+void CpuLimiterMulti::OnTick(s64) {
+    // A state change: the sleepers go back to the ready queue, and the reschedule after the
+    // event sees each thread against the new state (DoTimeLimit arms the next change). A second
+    // tick on the timer (two were queued in savestates made before the limit's changes went to
+    // this host) stays armed.
+    armed = kernel.timing.GetTimer(1)->EventCount(tick_event) != 0;
+    WakeupSleepingThreads();
 }
 
 void CpuLimiterMulti::WakeupSleepingThreads() {
@@ -851,6 +881,13 @@ void CpuLimiterMulti::serialize(Archive& ar, const unsigned int) {
         for (auto it : v) {
             sleeping_thread_ids.push(it);
         }
+        // The period from the saved state, starting at core 1's time now (the timing's state
+        // is loaded first), and the tick event as the timer has it.
+        origin = kernel.timing.GetTimer(1)->GetTicks();
+        if (curr_state == SchedState::APP) {
+            origin -= std::min(origin, SysTicks());
+        }
+        armed = kernel.timing.GetTimer(1)->EventCount(tick_event) != 0;
     } else {
         std::queue<u32> temp = sleeping_thread_ids;
         while (!temp.empty()) {
