@@ -65,6 +65,10 @@ struct GPU::Impl {
     std::array<Pica::ColorFill, 2> presented_fill{};
     /// Last: it stops before anything it runs goes (GPU::~GPU stops it first).
     std::unique_ptr<SgxdRenderer::RenderThread> render;
+    /// Cleaned geometry ranges waiting to move to uncached memory (VBlankCallback), and the
+    /// vblanks they have waited for an idle render thread.
+    std::vector<std::pair<PAddr, u32>> uncached_due;
+    u32 uncached_waited{};
 
     explicit Impl(Core::System& system, Frontend::EmuWindow& emu_window,
                   [[maybe_unused]] Frontend::EmuWindow* secondary_window)

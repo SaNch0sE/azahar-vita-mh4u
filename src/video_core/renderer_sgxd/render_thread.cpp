@@ -5550,7 +5550,9 @@ void RenderThread::Loop() {
                 bool woken;
                 {
                     RENDER_PHASE(RpIdle);
+                    idle_asleep.store(true, std::memory_order_release);
                     woken = Sleep(sleep);
+                    idle_asleep.store(false, std::memory_order_release);
                 }
                 (void)woken;
 #ifdef VITA_DEBUG_TOOLS

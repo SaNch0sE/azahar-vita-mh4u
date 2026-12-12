@@ -317,6 +317,11 @@ public:
         const u32 p = published.load(std::memory_order_acquire);
         return write == p && read.load(std::memory_order_acquire) == p;
     }
+    /// Caught up and asleep for want of records: a RunSync now waits for no work (CaughtUp alone
+    /// may find the last record still running, a frame's list). Emulation thread.
+    bool IdleNow() const {
+        return idle_asleep.load(std::memory_order_acquire) && CaughtUp();
+    }
     void RunSync(const std::function<void()>& fn,
                  std::source_location where = std::source_location::current());
     /// A present of the guest's screens as the VBlank found them. One with two newer ones queued is
@@ -867,6 +872,8 @@ private:
     static constexpr u32 WakeBit = 1;
     Common::CoreCondition done;
     std::atomic<bool> sleeping{};
+    /// The render loop's sleep with no record to run (IdleNow).
+    std::atomic<bool> idle_asleep{};
     std::atomic<u32> done_waiters{};
     std::atomic<bool> space_waiting{};
     bool stopping{}; ///< under `work`

@@ -1046,7 +1046,25 @@ void GPU::VBlankCallback(std::uintptr_t user_data, s64 cycles_late) {
     // (the game's resource files and per-frame buffers), move to uncached memory once, so later
     // draws from them need no clean. The held ones stay cached: their holds clean what the guest
     // wrote (PageHolds::CleanGeometry).
-    for (const auto& [addr, size] : impl->rasterizer->TakeCachedReads()) {
+    // Each move waits for the work queued (RunSync): a frame's list when the render thread is busy,
+    // a stall of the guest (Monster Hunter 4 Ultimate's reported buffers, 13 to 26 ms each, several
+    // a second). They wait for a vblank that finds the render thread idle, at most half a second;
+    // until then their draws clean them as before.
+    for (const auto& range : impl->rasterizer->TakeCachedReads()) {
+        auto& due = impl->uncached_due;
+        if (impl->renderer->WouldMakeUncached(range.first, range.second) &&
+            std::find(due.begin(), due.end(), range) == due.end()) {
+            due.push_back(range);
+        }
+    }
+    constexpr u32 MaxUncachedWait = 30;
+    std::vector<std::pair<PAddr, u32>> moving;
+    if (!impl->uncached_due.empty() &&
+        (impl->render->IdleNow() || ++impl->uncached_waited >= MaxUncachedWait)) {
+        moving = std::exchange(impl->uncached_due, {});
+        impl->uncached_waited = 0;
+    }
+    for (const auto& [addr, size] : moving) {
         if (!impl->renderer->WouldMakeUncached(addr, size)) {
             continue;
         }
