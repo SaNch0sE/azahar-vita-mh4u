@@ -1609,7 +1609,7 @@ bool RenderThread::HoldRead(PAddr addr, u32 bytes, PageHolds::Kind kind) {
         CountGameBufferSkip(kind);
 #endif
         if (kind == PageHolds::Texture) {
-            HoldMoves(addr, bytes);
+            HoldEdgeMoves(addr, bytes);
         }
         return false;
     }
@@ -1789,6 +1789,8 @@ void RenderThread::GameBuffer(PAddr addr, u32 size, u32 event) {
         WaitReadTicket(ticket);
         for (auto it = first; it != last; ++it) {
             it->read_ticket = 0;
+            // Its textures' pages are not watched: the write to come marks them here.
+            TexturesWritten(it->lo, it->hi - it->lo);
         }
 #ifdef VITA_DIAGNOSTICS
         if (waits) {
@@ -1800,6 +1802,9 @@ void RenderThread::GameBuffer(PAddr addr, u32 size, u32 event) {
     }
     case GameBufferGone:
         WaitReadTicket(ticket);
+        for (auto it = first; it != last; ++it) {
+            TexturesWritten(it->lo, it->hi - it->lo);
+        }
 #ifdef VITA_DIAGNOSTICS
         game_buffer_gone.fetch_add(static_cast<u32>(last - first), std::memory_order_relaxed);
 #endif
@@ -1807,6 +1812,22 @@ void RenderThread::GameBuffer(PAddr addr, u32 size, u32 event) {
         return;
     default:
         ASSERT_MSG(false, "render thread: a game buffer's event {}", event);
+    }
+}
+
+void RenderThread::HoldEdgeMoves(PAddr addr, u32 bytes) {
+    const PAddr end = addr + bytes;
+    const PAddr inner_lo = Common::AlignUp(addr, Memory::CITRA_PAGE_SIZE);
+    const PAddr inner_hi = Common::AlignDown(end, Memory::CITRA_PAGE_SIZE);
+    if (inner_lo >= inner_hi) {
+        HoldMoves(addr, bytes); // within one or two pages: all of it
+        return;
+    }
+    if (addr < inner_lo) {
+        HoldMoves(addr, inner_lo - addr);
+    }
+    if (inner_hi < end) {
+        HoldMoves(inner_hi, end - inner_hi);
     }
 }
 
@@ -1903,6 +1924,16 @@ void RenderThread::HoldDraw(const DrawTextures& textures, u32 count, bool vertic
 #endif
             // Not held (the watchers see the game's writes), but its untile moves its pages to CDRAM.
             HoldMoves(textures[i].addr, textures[i].bytes);
+            continue;
+        }
+        if (GameBufferRange* const g = InGameBuffer(textures[i].addr, textures[i].bytes)) {
+            // Its writes come past a lock, which marks the textures over it (GameBuffer): not
+            // watched.
+            g->read_ticket = HoldTicket();
+#ifdef VITA_DIAGNOSTICS
+            CountGameBufferSkip(PageHolds::Texture);
+#endif
+            HoldEdgeMoves(textures[i].addr, textures[i].bytes);
             continue;
         }
         HoldRead(textures[i].addr, textures[i].bytes, PageHolds::Texture);

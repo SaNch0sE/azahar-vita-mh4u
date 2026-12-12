@@ -612,6 +612,9 @@ private:
     std::vector<GameBufferRange> game_buffers;
     std::size_t last_game_buffer{};
     [[nodiscard]] GameBufferRange* InGameBuffer(PAddr addr, u32 bytes);
+    /// A texture read inside a game buffer: Moves for the pages it shares with other data alone
+    /// (the game writes the buffer's own pages past a lock, which waits for this read's work).
+    void HoldEdgeMoves(PAddr addr, u32 bytes);
     /// The guest waits until the work of `ticket` (0: none) is done.
     void WaitReadTicket(u32 ticket);
 #ifdef VITA_DIAGNOSTICS
