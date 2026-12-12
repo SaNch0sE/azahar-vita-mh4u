@@ -503,6 +503,59 @@ constexpr std::array mh4u_heavenfall_object_filter{
     PatchWord{0x0113591c, 0x3fdfb116, 0x3fdfb116}, PatchWord{0x0113592c, 0x00000000, 0x00000000},
 };
 
+// MH4U with the Heavenfall mod: each update, the mod also looks for the objects of 21 kinds (a table
+// at 0x01143cac, 18 distinct hashes), comparing every live object's hash with each entry in turn
+// (the loop at 0x01143ad0, about 1.5% of the game's time in the forest). A bitmap of the table's
+// hashes, bit (hash & 0x7ff), sends the objects in no entry straight to the next one; a set bit
+// goes on to the mod's own comparison, so the result is the same. The loop and the table are
+// checked to be as the bitmap was made from. Assembled and linked at these addresses (after the
+// object search's filter):
+//
+//     mov r1, ip, lsl #21; mov r1, r1, lsr #26; adr lr, bitmap; ldr lr, [lr, r1, lsl #2]
+//     and r1, ip, #31; mov lr, lr, lsr r1; tst lr, #1; beq 0x01143af4; mov r1, #0; b 0x01143ad0
+//     bitmap: 64 words
+constexpr std::array mh4u_heavenfall_kind_filter{
+    // the search's start: b 0x00dec468, the filter there
+    PatchWord{0x01143acc, 0xe3a01000, 0xeaf2a265},
+    // the filter
+    PatchWord{0x00dec468, 0x00000000, 0xe1a01a8c}, PatchWord{0x00dec46c, 0x00000000, 0xe1a01d21},
+    PatchWord{0x00dec470, 0x00000000, 0xe28fe018}, PatchWord{0x00dec474, 0x00000000, 0xe79ee101},
+    PatchWord{0x00dec478, 0x00000000, 0xe20c101f}, PatchWord{0x00dec47c, 0x00000000, 0xe1a0e13e},
+    PatchWord{0x00dec480, 0x00000000, 0xe31e0001}, PatchWord{0x00dec484, 0x00000000, 0x0a0d5d9a},
+    PatchWord{0x00dec488, 0x00000000, 0xe3a01000}, PatchWord{0x00dec48c, 0x00000000, 0xea0d5d8f},
+    // the bitmap: bit (hash & 0x7ff) set for each hash in the table
+    PatchWord{0x00dec490, 0x00000000, 0x04000001}, PatchWord{0x00dec494, 0x00000000, 0x00002000},
+    PatchWord{0x00dec4a0, 0x00000000, 0x00000208}, PatchWord{0x00dec4a8, 0x00000000, 0x08000000},
+    PatchWord{0x00dec4b4, 0x00000000, 0x10000000}, PatchWord{0x00dec4d8, 0x00000000, 0x00000400},
+    PatchWord{0x00dec4f4, 0x00000000, 0x00000002}, PatchWord{0x00dec4fc, 0x00000000, 0x00000100},
+    PatchWord{0x00dec520, 0x00000000, 0x00000100}, PatchWord{0x00dec524, 0x00000000, 0x00200000},
+    PatchWord{0x00dec528, 0x00000000, 0x20000000}, PatchWord{0x00dec570, 0x00000000, 0x00000008},
+    PatchWord{0x00dec574, 0x00000000, 0x00200000}, PatchWord{0x00dec580, 0x00000000, 0x00010000},
+    PatchWord{0x00dec584, 0x00000000, 0x04000000}, PatchWord{0x00dec58c, 0x00000000, 0x00000200},
+    // checked, not changed: the loop around the search, its table's address and the table
+    PatchWord{0x01143aac, 0xe59f61f0, 0xe59f61f0}, PatchWord{0x01143ab0, 0xe3a02c06, 0xe3a02c06},
+    PatchWord{0x01143ab4, 0xe4903004, 0xe4903004}, PatchWord{0x01143ab8, 0xe3530000, 0xe3530000},
+    PatchWord{0x01143abc, 0x0a00000c, 0x0a00000c}, PatchWord{0x01143ac0, 0xe593c000, 0xe593c000},
+    PatchWord{0x01143ac4, 0xe35c0000, 0xe35c0000}, PatchWord{0x01143ac8, 0x0a000009, 0x0a000009},
+    PatchWord{0x01143ad0, 0xe796e001, 0xe796e001}, PatchWord{0x01143ad4, 0xe15e000c, 0xe15e000c},
+    PatchWord{0x01143ad8, 0x1a000002, 0x1a000002}, PatchWord{0x01143adc, 0xe79de001, 0xe79de001},
+    PatchWord{0x01143ae0, 0xe35e0000, 0xe35e0000}, PatchWord{0x01143ae4, 0x078d3001, 0x078d3001},
+    PatchWord{0x01143ae8, 0xe2811004, 0xe2811004}, PatchWord{0x01143aec, 0xe3510054, 0xe3510054},
+    PatchWord{0x01143af0, 0x1afffff6, 0x1afffff6}, PatchWord{0x01143af4, 0xe2522001, 0xe2522001},
+    PatchWord{0x01143af8, 0x1affffed, 0x1affffed}, PatchWord{0x01143ca4, 0x01143cac, 0x01143cac},
+    PatchWord{0x01143cac, 0xa091c4dd, 0xa091c4dd}, PatchWord{0x01143cb0, 0x2c0a3cb5, 0x2c0a3cb5},
+    PatchWord{0x01143cb4, 0x3a5c5fba, 0x3a5c5fba}, PatchWord{0x01143cb8, 0xa78b6703, 0xa78b6703},
+    PatchWord{0x01143cbc, 0x04b8c790, 0x04b8c790}, PatchWord{0x01143cc0, 0x2c0a3cb5, 0x2c0a3cb5},
+    PatchWord{0x01143cc4, 0xb3d718db, 0xb3d718db}, PatchWord{0x01143cc8, 0xd948101a, 0xd948101a},
+    PatchWord{0x01143ccc, 0xdaf7ff35, 0xdaf7ff35}, PatchWord{0x01143cd0, 0x13e0b488, 0x13e0b488},
+    PatchWord{0x01143cd4, 0xe8d8f368, 0xe8d8f368}, PatchWord{0x01143cd8, 0xe538313c, 0xe538313c},
+    PatchWord{0x01143cdc, 0x04b8c790, 0x04b8c790}, PatchWord{0x01143ce0, 0x51ea3fe9, 0x51ea3fe9},
+    PatchWord{0x01143ce4, 0xac009883, 0xac009883}, PatchWord{0x01143ce8, 0x32382b21, 0x32382b21},
+    PatchWord{0x01143cec, 0xe5100089, 0xe5100089}, PatchWord{0x01143cf0, 0xe6f7224a, 0xe6f7224a},
+    PatchWord{0x01143cf4, 0xbaeb902d, 0xbaeb902d}, PatchWord{0x01143cf8, 0x00000000, 0x00000000},
+    PatchWord{0x01143cfc, 0x00000000, 0x00000000},
+};
+
 constexpr u64 XenobladeUsa = 0x000400000F700100;
 constexpr u64 MonsterHunter4UltimateUsa = 0x0004000000126300;
 constexpr u64 MonsterHunterXxJpn = 0x0004000000197100;
@@ -525,6 +578,10 @@ constexpr std::array title_patches{
                Translatable("With the Heavenfall mod, its search of a table for each object skips "
                             "the objects the table cannot hold, with the same result."),
                mh4u_heavenfall_object_filter},
+    TitlePatch{MonsterHunter4UltimateUsa, Translatable("Heavenfall object kinds"),
+               Translatable("With the Heavenfall mod, its search for objects of certain kinds "
+                            "skips the objects of other kinds, with the same result."),
+               mh4u_heavenfall_kind_filter},
     // Monster Hunter XX (Japan): the Fast shadows, Per-vertex effect lighting, Parallel geometry,
     // HUD resolution and Even frame pacing options and the geometry shader draws' room; the rest runs as in beta-1.
     // Its frame is drawn as MH4U's (the 3D picture with depth, then the HUD without), so the HUD

@@ -276,6 +276,7 @@ constexpr std::array table{std::to_array<Translation>({
     {"Model files reported", "上报模型文件"},
     {"GPU buffers reported", "上报 GPU 缓冲区"},
     {"Heavenfall object search", "Heavenfall 对象查找"},
+    {"Heavenfall object kinds", "Heavenfall 对象种类"},
     {"Motion controls", "体感操作"},
     {"Even frame pacing (experimental)", "均匀帧节奏（实验性）"},
     {"Fast shadows", "快速阴影"},
@@ -589,6 +590,9 @@ constexpr std::array table{std::to_array<Translation>({
     {"With the Heavenfall mod, its search of a table for each object skips the objects the "
      "table cannot hold, with the same result.",
      "使用 Heavenfall 模组时，它为每个对象查表的过程会跳过表中不可能包含的对象，结果不变。"},
+    {"With the Heavenfall mod, its search for objects of certain kinds skips the objects of other "
+     "kinds, with the same result.",
+     "使用 Heavenfall 模组时，它查找特定种类对象的过程会跳过其他种类的对象，结果不变。"},
     {"The game tells Azahar where the model and texture files it loads are, so Azahar has less to "
      "keep track of.",
      "游戏会向 Azahar 上报所加载的模型和纹理文件的位置，从而减少 Azahar 需要追踪的内容。"},
