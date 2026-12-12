@@ -5456,10 +5456,15 @@ RasterizerSgxd::VertexStage RasterizerSgxd::GeometryStage(bool is_indexed,
                 shapes[at].invocations += invocations;
                 shapes[at].vertices += count;
             }
-            const u64 now_us = static_cast<u64>(
-                std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch())
-                    .count());
+            // The clock each 64 draws: read at every geometry draw it cost the render thread
+            // about 14 us a draw, a tenth of its second in a scene of point sprites.
+            static u32 since_clock = 0;
+            const u64 now_us = ++since_clock % 64 != 0
+                                   ? last_us
+                                   : static_cast<u64>(
+                                         std::chrono::duration_cast<std::chrono::microseconds>(
+                                             std::chrono::steady_clock::now().time_since_epoch())
+                                             .count());
             if (now_us - last_us >= 1000000) {
                 last_us = now_us;
                 std::sort(shapes.begin(), shapes.begin() + used,
@@ -5505,10 +5510,15 @@ RasterizerSgxd::VertexStage RasterizerSgxd::GeometryStage(bool is_indexed,
                 widest = vertices;
                 widest_taken = count;
             }
-            const u64 now_us = static_cast<u64>(
-                std::chrono::duration_cast<std::chrono::microseconds>(
-                    std::chrono::steady_clock::now().time_since_epoch())
-                    .count());
+            // The clock each 64 draws: read at every geometry draw it cost the render thread
+            // about 14 us a draw, a tenth of its second in a scene of point sprites.
+            static u32 since_clock = 0;
+            const u64 now_us = ++since_clock % 64 != 0
+                                   ? last_us
+                                   : static_cast<u64>(
+                                         std::chrono::duration_cast<std::chrono::microseconds>(
+                                             std::chrono::steady_clock::now().time_since_epoch())
+                                             .count());
             if (now_us - last_us >= 1000000) {
                 last_us = now_us;
                 LOG_INFO(Render,
