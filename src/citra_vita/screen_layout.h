@@ -169,6 +169,10 @@ inline constexpr std::size_t MaxNameLength = 20;
 
 /// The custom layouts in the file, read. Once, before the settings are read (Config::Load).
 void Load();
+/// Adds each layout the app brings that it has not given before (ux0:data/azahar/
+/// layouts_bundled.txt lists those given) and the player has none of that name, so one the player
+/// deletes or renames stays so. After Load.
+void GiveBundled();
 [[nodiscard]] std::size_t Count();
 /// A copy of custom layout `index`, nullopt past the end.
 [[nodiscard]] std::optional<ScreenLayout> Get(std::size_t index);

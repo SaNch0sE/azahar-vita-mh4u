@@ -299,6 +299,22 @@ void WriteLocked() {
     LOG_INFO(Frontend, "{} screen layouts written to {}", layouts.size(), LayoutsPath);
 }
 
+/// The names of the app's layouts already given (GiveBundled), one a line.
+constexpr char BundledLedgerPath[] = "ux0:data/azahar/layouts_bundled.txt";
+
+/// The layouts the app brings. "MHXX", for Monster Hunter XX with its single-screen mod: the top
+/// screen over the whole display, the bottom one hidden, its touches taken where the mod's
+/// bottom-screen buttons fall.
+std::vector<ScreenLayout> BundledLayouts() {
+    ScreenLayout mhxx;
+    mhxx.name = "MHXX";
+    mhxx[Screen::Top] = {Affine{960.0f, 0.0f, 0.0f, 544.0f, 0.0f, 0.0f}, true, 1.0f};
+    mhxx[Screen::Bottom] = {Affine{369.9999f, 0.0f, 0.0f, 277.5001f, -179.91226f, 267.33243f},
+                            false, 0.5f};
+    mhxx.front = Screen::Bottom;
+    return {mhxx};
+}
+
 } // namespace
 
 void Load() {
@@ -379,6 +395,42 @@ void Load() {
     finish();
     std::fclose(f);
     LOG_INFO(Frontend, "{} screen layouts read from {}", layouts.size(), LayoutsPath);
+}
+
+void GiveBundled() {
+    std::scoped_lock lock{mutex};
+    std::string ledger;
+    if (FILE* f = std::fopen(BundledLedgerPath, "r")) {
+        char buffer[128];
+        while (std::fgets(buffer, sizeof(buffer), f) != nullptr) {
+            ledger += Trim(buffer) + '\n';
+        }
+        std::fclose(f);
+    }
+    std::string given;
+    bool added = false;
+    for (const ScreenLayout& bundled : BundledLayouts()) {
+        if (ledger.find(bundled.name + '\n') != std::string::npos) {
+            continue;
+        }
+        given += bundled.name + '\n';
+        if (std::none_of(layouts.begin(), layouts.end(),
+                         [&](const ScreenLayout& l) { return l.name == bundled.name; })) {
+            layouts.push_back(bundled);
+            added = true;
+            LOG_INFO(Frontend, "screen layout {} added from the app's", bundled.name);
+        }
+    }
+    if (given.empty()) {
+        return;
+    }
+    if (added) {
+        WriteLocked();
+    }
+    if (FILE* f = std::fopen(BundledLedgerPath, "a")) {
+        std::fputs(given.c_str(), f);
+        std::fclose(f);
+    }
 }
 
 std::size_t Count() {

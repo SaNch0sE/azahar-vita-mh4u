@@ -573,6 +573,7 @@ void Load() {
     std::scoped_lock lock{mutex};
     // The custom layouts first: the file names those it chooses.
     ScreenLayouts::Load();
+    ScreenLayouts::GiveBundled();
     ControlLayouts::Load();
     for (std::size_t i = 0; i < Count; i++) {
         const Definition& d = definitions[i];
