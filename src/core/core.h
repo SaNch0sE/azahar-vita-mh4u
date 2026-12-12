@@ -402,7 +402,7 @@ public:
 #ifdef VITA_DIAGNOSTICS
     /// `looptimes`: host 0's time in RunLoop's parts and between its calls since the last call,
     /// in us (LoopPartNames), and the calls.
-    static constexpr std::size_t LoopParts = 10;
+    static constexpr std::size_t LoopParts = 14;
     static const char* const LoopPartNames[LoopParts];
     std::array<u64, LoopParts> TakeLoopTimes(u64& calls);
     /// Host 0's guest runs since the last call: those that used up their slice, those that ended

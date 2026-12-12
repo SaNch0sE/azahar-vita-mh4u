@@ -106,7 +106,8 @@ System::~System() = default;
 namespace {
 enum LoopPart : std::size_t {
     LoopBetween, LoopHead, LoopMessages, LoopDeliver, LoopAdvance, LoopRun, LoopIdle,
-    LoopResched, LoopTail, LoopSecondStart
+    LoopResched, LoopTail, LoopSecondStart, LoopTimerAdvance, LoopPrepare, LoopThreads,
+    LoopSetRunning
 };
 struct LoopClock {
     std::array<std::atomic<u64>, System::LoopParts> us{};
@@ -132,7 +133,8 @@ void LoopMark(std::size_t part) {
 
 const char* const System::LoopPartNames[System::LoopParts] = {
     "between calls", "signals and states", "host messages", "interrupts", "advance and reschedule",
-    "run", "idle", "reschedule after", "tail", "second host start"};
+    "run", "idle", "reschedule after", "tail", "second host start", "of advance: timer events",
+    "of advance: prepare reschedule", "of advance: thread reschedule", "of advance: set running"};
 
 std::array<u64, System::LoopParts> System::TakeLoopTimes(u64& calls) {
     std::array<u64, LoopParts> out{};
@@ -340,9 +342,13 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
         if (cpu_core->GetTimer().GetTicks() < global_ticks) {
             s64 delay = global_ticks - cpu_core->GetTimer().GetTicks();
             SetRunning(cpu_core.get());
+            LOOP_MARK(LoopSetRunning);
             cpu_core->GetTimer().Advance();
+            LOOP_MARK(LoopTimerAdvance);
             cpu_core->PrepareReschedule();
+            LOOP_MARK(LoopPrepare);
             kernel->GetThreadManager(cpu_core->GetID()).Reschedule();
+            LOOP_MARK(LoopThreads);
             cpu_core->GetTimer().SetNextSlice(delay);
             if (max_delay < delay) {
                 max_delay = delay;
@@ -388,9 +394,13 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
         s64 max_slice = Timing::MAX_SLICE_LENGTH;
         for (const auto& cpu_core : cores) {
             SetRunning(cpu_core.get());
+            LOOP_MARK(LoopSetRunning);
             cpu_core->GetTimer().Advance();
+            LOOP_MARK(LoopTimerAdvance);
             cpu_core->PrepareReschedule();
+            LOOP_MARK(LoopPrepare);
             kernel->GetThreadManager(cpu_core->GetID()).Reschedule();
+            LOOP_MARK(LoopThreads);
             max_slice = std::min(max_slice, cpu_core->GetTimer().GetMaxSliceLength());
         }
         LOOP_MARK(LoopAdvance);
