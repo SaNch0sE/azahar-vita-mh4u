@@ -1048,6 +1048,8 @@ private:
     /// `scanprof`: where the emulation thread's command-list scan is (scan_phase), sampled.
     Common::NamedThread scan_sampler;
     ScanPhaseCell phase_storage;
+    Common::NamedThread render_sampler;
+    ScanPhaseCell render_phase_storage;
     struct PastPage {
         u32 count = 0;
         u32 lo = 0x1000;
@@ -1059,6 +1061,7 @@ private:
     std::unordered_map<u32, PastPage> past_pages;
     ScanPhaseCell* phase_cell = nullptr;
     void SampleScan(std::stop_token stop);
+    void SampleRender(std::stop_token stop);
 #endif
 
     void SleepDone(EmuWait kind);

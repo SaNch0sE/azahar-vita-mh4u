@@ -2229,6 +2229,7 @@ bool RasterizerSgxd::PassOpenCopies(const ColourBuffer& target, PAddr depth, PAd
 
 void RasterizerSgxd::SwitchPass(const ColourBuffer& target, PAddr depth, u32 depth_bytes,
                                 bool uses_depth, bool geometry) {
+    RENDER_PHASE(RpPass);
     // Two passes open together keep a pass a buffer for a title that draws into two buffers in turn,
     // a draw or two each: the open one parked and the draw's opened beside it, traded at each switch.
     // A geometry draw's unit state runs through the draws in order, so it parks nothing.
@@ -2757,6 +2758,7 @@ bool RasterizerSgxd::TexturesReadPassColour() const {
 
 RasterizerSgxd::Texture& RasterizerSgxd::TextureFromRegs(u32 unit, bool written) {
     using TF = Pica::TexturingRegs::TextureFormat;
+    RENDER_PHASE(RpTexture);
     const auto t = regs.texturing.GetTextures()[unit];
     const auto& c = t.config;
     const PAddr addr = c.GetPhysicalAddress();
@@ -4283,6 +4285,7 @@ void RasterizerSgxd::EndPass(const char* why) {
 }
 
 void RasterizerSgxd::EndOnePass(const char* why) {
+    RENDER_PHASE(RpPass);
     const ColourBuffer& s = pass_colour;
     const u32 pass_draws = backend.PassDraws();
 #ifdef VITA_DIAGNOSTICS
@@ -5295,6 +5298,7 @@ RasterizerSgxd::GsCodeFacts RasterizerSgxd::GsFacts() {
 
 RasterizerSgxd::VertexStage RasterizerSgxd::GeometryStage(bool is_indexed,
                                                         const Describe& describe) {
+    RENDER_PHASE(RpGeometryStage);
 #if defined(VITA_DEBUG_TOOLS) && !defined(VITA_DIAGNOSTICS)
     const ToolsUsTimer tools_timer{tools_geometry_us[0]};
     ToolsPartMarks tools_parts{tools_geometry_parts};
@@ -5431,6 +5435,7 @@ RasterizerSgxd::VertexStage RasterizerSgxd::GeometryStage(bool is_indexed,
     // perflog: the second's geometry draws by shape, the busiest first: what the stream-out
     // renders are made of.
     {
+        RENDER_PHASE(RpGsShapes);
         struct Shape {
             u32 key, draws, invocations, vertices;
         };
@@ -5491,6 +5496,7 @@ RasterizerSgxd::VertexStage RasterizerSgxd::GeometryStage(bool is_indexed,
     tools_parts.Mark(0);
 #endif
     // --- pass A0: the vertex program, each vertex's outputs stored densely ---
+    RenderPhaseSet(RpGsA0);
     VertexStage a0 = VertexStageFor(is_indexed, nullptr, count, Usse::VsMode::StoreOutputs,
                                     describe);
     const u32 vertices = a0.vertex_max - a0.vertex_min + 1;
@@ -5560,7 +5566,10 @@ RasterizerSgxd::VertexStage RasterizerSgxd::GeometryStage(bool is_indexed,
         DEBUG_ASSERT(backend.InPass());
         u32 ready = 0;
         const SgxdBackend::Data d = backend.AllocTexture(bytes, &ready);
-        backend.RenderWait(ready, "a geometry draw's own data");
+        {
+            RENDER_PHASE(RpGsDataWait);
+            backend.RenderWait(ready, "a geometry draw's own data");
+        }
         backend.FreeTextureAfterPass(d, bytes);
         return d;
     };
@@ -5596,6 +5605,7 @@ RasterizerSgxd::VertexStage RasterizerSgxd::GeometryStage(bool is_indexed,
         NoteStreamOut("A0", static_cast<u32>(pipeline.gs_config.mode.Value()), invocations, rows,
                       0, a0_count, *a0.vp);
 #endif
+        RENDER_PHASE(RpStreamOut);
         backend.StreamOut(p, a0_count, SgxdBackend::StreamStage::A0, wait);
     }
 
@@ -5603,6 +5613,7 @@ RasterizerSgxd::VertexStage RasterizerSgxd::GeometryStage(bool is_indexed,
     tools_parts.Mark(1);
 #endif
     // --- pass A1: the geometry program, one invocation a vertex ---
+    RenderPhaseSet(RpGsA1);
     // b15 turns true after every invocation and stays so until the game writes it again: a program
     // that reads it while it is false runs the first invocation with it false and the rest true.
     const bool b15 = pica.gs_setup.uniforms.b[15];
@@ -5910,6 +5921,7 @@ RasterizerSgxd::VertexStage RasterizerSgxd::GeometryStage(bool is_indexed,
 #endif
         // In order, a render of its own: the A1 draws of one render run side by side, and the unit's
         // temporaries go from one in-order draw to the next.
+        RENDER_PHASE(RpStreamOut);
         if (serial) {
             backend.FlushStreamOut(false);
         }
@@ -5930,6 +5942,7 @@ RasterizerSgxd::VertexStage RasterizerSgxd::GeometryStage(bool is_indexed,
 #if defined(VITA_DEBUG_TOOLS) && !defined(VITA_DIAGNOSTICS)
     tools_parts.Mark(2);
 #endif
+    RenderPhaseSet(RpGsA1);
     if (first_program == program) {
         run_invocations(*program, 0, invocations);
     } else {
@@ -5943,6 +5956,7 @@ RasterizerSgxd::VertexStage RasterizerSgxd::GeometryStage(bool is_indexed,
     tools_parts.Mark(3);
 #endif
     // --- pass B: the stored triangles, as the draw's vertices ---
+    RenderPhaseSet(RpGsB);
     std::vector<u16>& list = gs_list;
     list.clear();
     const u32* const ends = reinterpret_cast<const u32*>(gs_ends.cpu);
@@ -7042,6 +7056,7 @@ void RasterizerSgxd::EndStripRun() {
 RasterizerSgxd::StripRefusal RasterizerSgxd::DrawSharedStrip(
     u32 count, PAddr index_address, std::optional<std::pair<u32, u32>> scanned, u16 cleaned,
     bool submit) {
+    RENDER_PHASE(RpStrip);
     const auto& pipeline = regs.pipeline;
     StripRefusal why = StripRefusal::None;
     // Kept, and nothing since that Draw would do first: new programs (InstallTier2,
@@ -7541,6 +7556,7 @@ RasterizerSgxd::VertexStage RasterizerSgxd::VertexStageFor(bool is_indexed, cons
     }
     // The format decoded once (VertexLayoutFor); the addresses added mesh by mesh.
     VertexLayout* layout = nullptr;
+    RENDER_PHASE(RpVertexLayout);
     if (!immediate) {
         layout = &VertexLayoutFor();
         for (u32 n = 0; n < layout->count; n++) {
@@ -7560,6 +7576,7 @@ RasterizerSgxd::VertexStage RasterizerSgxd::VertexStageFor(bool is_indexed, cons
     // The program the layout resolved to last, while its other inputs are the same.
     const VertexProgram* program = nullptr;
     std::array<u32, VertexLayout::ProgramKeyWords> program_key{};
+    RenderPhaseSet(RpVertexProgram);
     if (layout) {
         program_key = VertexProgramKey(regs, pica.vs_setup, mode);
         // Per-vertex effect lighting's variant is another program for the same layout.
@@ -7580,6 +7597,7 @@ RasterizerSgxd::VertexStage RasterizerSgxd::VertexStageFor(bool is_indexed, cons
     const Usse::Program& vg = vp.usse;
 
     // --- the index list ---
+    RenderPhaseSet(RpIndexList);
     u32 indices_gpu = 0;
     u32 vertex_min = immediate ? 0 : pipeline.vertex_offset;
     u32 vertex_max = vertex_min + count - 1;
@@ -7597,6 +7615,7 @@ RasterizerSgxd::VertexStage RasterizerSgxd::VertexStageFor(bool is_indexed, cons
         vertex_max = reads.vertex_max;
     }
     const bool scan = reads.scan;
+    RenderPhaseSet(RpVertexRest);
 
     VertexStage stage;
     std::array<SgxdVertexFetch, SGXD_PROGRAM_MAX_FETCH>& fetch = stage.fetch;
@@ -7620,8 +7639,10 @@ RasterizerSgxd::VertexStage RasterizerSgxd::VertexStageFor(bool is_indexed, cons
         fetch[fetch_count++] = {address, f.stride, f.words, resource};
     }
     if (!immediate) {
+        RenderPhaseSet(RpVertexClean);
         CleanVertexReads(std::span<const VertexFeed>{feeds.data(), feed_count}, vp.input_regs,
                          first, reads);
+        RenderPhaseSet(RpVertexRest);
     }
     // A strip run's draw that may be kept (Draw): what DrawSharedStrip reads and cleans again.
     if (strip_run_armed && !shared_strip.ok && !immediate && mode == Usse::VsMode::Draw) {
@@ -7775,6 +7796,7 @@ float RasterizerSgxd::ClipZSign(const VertexProgram& vp, const Pica::ShaderSetup
 SgxdBackend::Data RasterizerSgxd::VertexSa(const VertexProgram& vp,
                                           const Pica::ShaderSetup& setup, u32& vsec_sa,
                                           const Describe& describe) {
+    RENDER_PHASE(RpVertexSaAll);
 #if defined(VITA_DEBUG_TOOLS) && !defined(VITA_DIAGNOSTICS)
     const ToolsUsTimer tools_timer{tools_geometry_us[2]};
 #endif
@@ -7916,6 +7938,7 @@ u32 RasterizerSgxd::BankBuffer(const VertexProgram& vp, const Pica::ShaderSetup&
 void RasterizerSgxd::VertexPrograms(const VertexStage& stage, const SgxdBackend::Data& vsa,
                                    u32 vsec_sa, SgxdRecipeDrawPrograms& p,
                                    const Describe& describe) {
+    RENDER_PHASE(RpVertexProgramsAll);
     const VertexProgram& vp = *stage.vp;
     const Usse::Program& vg = vp.usse;
     const auto vspds = backend.VertexPds(stage.fetch.data(), stage.fetch_count,
@@ -8673,6 +8696,7 @@ bool RasterizerSgxd::FillsClearQuad(bool is_indexed, const float* immediate, u32
 
 bool RasterizerSgxd::Draw(bool is_indexed, const float* immediate, u32 immediate_count) {
     using Topology = Pica::PipelineRegs::TriangleTopology;
+    RENDER_PHASE(RpDrawUniforms);
 #if defined(VITA_DEBUG_TOOLS) && !defined(VITA_DIAGNOSTICS)
     ToolsDrawSections tools_sections;
 #endif
@@ -8744,6 +8768,7 @@ bool RasterizerSgxd::Draw(bool is_indexed, const float* immediate, u32 immediate
 #if defined(VITA_DEBUG_TOOLS) && !defined(VITA_DIAGNOSTICS)
     tools_sections.Mark(0);
 #endif
+    RenderPhaseSet(RpDrawTextureReads);
 
     // --- the target and the output merger ---
     const auto& fb = regs.framebuffer.framebuffer;
@@ -8951,6 +8976,7 @@ bool RasterizerSgxd::Draw(bool is_indexed, const float* immediate, u32 immediate
 #if defined(VITA_DEBUG_TOOLS) && !defined(VITA_DIAGNOSTICS)
     tools_sections.Mark(1);
 #endif
+    RenderPhaseSet(RpDrawFragment);
     // A texture over a depth buffer reads the depth a pass left there; only a unit the program samples.
     u32 depth_units = 0;
     for (u32 unit = 0; unit < 3; unit++) {
@@ -9632,6 +9658,7 @@ bool RasterizerSgxd::Draw(bool is_indexed, const float* immediate, u32 immediate
 #if defined(VITA_DEBUG_TOOLS) && !defined(VITA_DIAGNOSTICS)
     tools_sections.Mark(2);
 #endif
+    RenderPhaseSet(RpDrawVertexStage);
     draw_view = DrawViewport();
     // Per-vertex effect lighting: a blended draw whose lighting allows it asks its vertex program
     // to light it; the fragment program follows what that program does.
@@ -9655,10 +9682,12 @@ bool RasterizerSgxd::Draw(bool is_indexed, const float* immediate, u32 immediate
 
     // --- the vertex program's SA block and uniform buffer ---
     u32 vsec_sa = 0;
+    RenderPhaseSet(RpDrawVertexSa);
     const SgxdBackend::Data vsa = VertexSa(vp, *stage.setup, vsec_sa, describe);
 #if defined(VITA_DEBUG_TOOLS) && !defined(VITA_DIAGNOSTICS)
     tools_sections.Mark(3);
 #endif
+    RenderPhaseSet(RpDrawFragmentSa);
     const float* const vsa_f = reinterpret_cast<const float*>(vsa.cpu);
     const u32 vsa_words = vsec_sa;
 
@@ -9988,6 +10017,7 @@ bool RasterizerSgxd::Draw(bool is_indexed, const float* immediate, u32 immediate
 #if defined(VITA_DEBUG_TOOLS) && !defined(VITA_DIAGNOSTICS)
     tools_sections.Mark(4);
 #endif
+    RenderPhaseSet(RpDrawPrograms);
     VertexPrograms(stage, vsa, vsec_sa, p, describe);
     const auto fsec = backend.SecondaryPds(fsa.gpu, fsa_words, fp.secondary_doutu0);
     DEBUG_ASSERT(fsec.va != 0);

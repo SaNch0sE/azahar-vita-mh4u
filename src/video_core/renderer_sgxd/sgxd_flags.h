@@ -188,10 +188,33 @@ struct ScanPhaseMark {
     const ::SgxdRenderer::ScanPhaseMark SGXD_PHASE_CAT(scan_phase_mark_, __LINE__) {               \
         phase_cell, p                                                                              \
     }
+/// With sgxd_flags `renderprof`: the render thread's stage, in the cell its sampler reads (null
+/// without the flag). RENDER_PHASE marks a scope; RenderPhaseSet moves on inside one.
+extern ScanPhaseCell* render_phase_cell;
+inline void RenderPhaseSet(unsigned char p) {
+    if (render_phase_cell != nullptr) {
+        __atomic_store_n(&render_phase_cell->phase, p, __ATOMIC_RELAXED);
+    }
+}
+#define RENDER_PHASE(p)                                                                            \
+    const ::SgxdRenderer::ScanPhaseMark SGXD_PHASE_CAT(render_phase_mark_, __LINE__) {             \
+        ::SgxdRenderer::render_phase_cell, p                                                       \
+    }
 #else
 #define SCAN_PHASE(p) ((void)0)
 #define SCAN_COUNT(k, n) ((void)0)
+#define RENDER_PHASE(p) ((void)0)
+inline void RenderPhaseSet(unsigned char) {}
 #endif
+/// The render thread's stages for `renderprof` (RenderThread::SampleRender names them).
+enum RenderPhase : unsigned char {
+    RpOutside, RpIdle, RpParseWait, RpState, RpDrawUniforms, RpDrawTextureReads,
+    RpDrawFragment, RpDrawVertexStage, RpDrawVertexSa, RpDrawFragmentSa, RpDrawPrograms,
+    RpTexture, RpPass, RpStrip, RpPresent, RpTransfer, RpFence, RpGuestWrote, RpOtherRecord,
+    RpParsed, RpGeometryStage, RpVertexLayout, RpVertexProgram, RpIndexList, RpVertexClean,
+    RpVertexRest, RpGsA0, RpGsA1, RpGsB, RpStreamOut, RpGsDataWait, RpVertexSaAll,
+    RpVertexProgramsAll, RpGsShapes, RpPhases
+};
 
 /// A span's two tracelog events: `begin` now (with `arg`), `end` when it goes.
 struct TraceSpan {

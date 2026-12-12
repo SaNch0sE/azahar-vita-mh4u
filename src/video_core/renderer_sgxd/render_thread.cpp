@@ -553,10 +553,55 @@ RenderThread::RenderThread(Pica::PicaCore& pica_, Pica::PicaCore& parse_pica_,
         scan_sampler = Common::NamedThread{Common::ThreadCfg{"scan sampler", 16 * 1024},
                                            [this](std::stop_token stop) { SampleScan(stop); }};
     }
+    if (SgxdFlag("renderprof")) {
+        render_phase_cell = &render_phase_storage;
+        render_sampler = Common::NamedThread{Common::ThreadCfg{"render sampler", 16 * 1024},
+                                             [this](std::stop_token stop) { SampleRender(stop); }};
+    }
 #endif
 }
 
 #ifdef VITA_DIAGNOSTICS
+ScanPhaseCell* render_phase_cell = nullptr;
+
+void RenderThread::SampleRender(std::stop_token stop) {
+    Common::SetCurrentThreadRole(Common::ThreadRole::Other);
+    // Each second: the share of samples at each stage, as ms of that second.
+    static constexpr const char* names[] = {
+        "outside", "idle", "parse wait", "state records", "draw: uniforms",
+        "draw: texture reads", "draw: textures and fragment", "draw: vertex stage",
+        "draw: vertex SA", "draw: fragment SA", "draw: programs and send", "texture lookup",
+        "pass switch/end", "shared strips", "present", "transfers", "fences", "guest wrote",
+        "other records", "parsed lists", "vertex: geometry stage", "vertex: layout",
+        "vertex: program", "vertex: index list", "vertex: clean reads", "vertex: rest",
+        "geometry: A0", "geometry: A1", "geometry: B", "geometry: stream-out calls",
+        "geometry: data waits", "any draw: vertex SA", "any draw: vertex programs",
+        "geometry: shape census"};
+    static_assert(std::size(names) == RpPhases);
+    std::array<u32, RpPhases> counts{};
+    u32 total = 0;
+    auto since = Clock::now();
+    while (!stop.stop_requested()) {
+        sceKernelDelayThread(100);
+        const u32 p = __atomic_load_n(&render_phase_storage.phase, __ATOMIC_RELAXED);
+        counts[p < counts.size() ? p : 0]++;
+        total++;
+        const auto now = Clock::now();
+        if (now - since >= std::chrono::seconds(1)) {
+            const double ms =
+                std::chrono::duration<double, std::milli>(now - since).count() / std::max(total, 1u);
+            std::string line;
+            for (u32 k = 0; k < counts.size(); k++) {
+                line += fmt::format("{}{} {:.1f}", k == 0 ? "" : ", ", names[k], counts[k] * ms);
+            }
+            LOG_INFO(Render, "perf: render profile ({} samples): {}", total, line);
+            counts = {};
+            total = 0;
+            since = now;
+        }
+    }
+}
+
 void RenderThread::SampleScan(std::stop_token stop) {
     Common::SetCurrentThreadRole(Common::ThreadRole::Other);
     // Each second: the share of samples at each stage, as ms of that second.
@@ -2632,6 +2677,7 @@ bool RenderThread::ParseFault(u32 page) {
 #ifdef VITA_DIAGNOSTICS
         const auto start = Clock::now();
 #endif
+        RENDER_PHASE(RpParseWait);
         std::scoped_lock lk{done};
         done_waiters.fetch_add(1);
         parse_waiting.store(true);
@@ -4834,6 +4880,51 @@ void RenderThread::ShowDuePresent() {
 
 void RenderThread::RunRecord(const Head& head, const u8* p) {
     const auto take = [p]<typename T>(T& out) { std::memcpy(&out, p, sizeof(T)); };
+#ifdef VITA_DIAGNOSTICS
+    const auto phase_of = [](Op op) -> unsigned char {
+        switch (op) {
+        case Op::CmdList:
+            return RpParsed;
+        case Op::Regs:
+        case Op::Uniforms:
+        case Op::Code:
+        case Op::Swizzle:
+        case Op::Lighting:
+        case Op::Fog:
+        case Op::ProcTex:
+        case Op::DefaultAttributes:
+        case Op::GsIndices:
+            return RpState;
+        case Op::Draw:
+        case Op::MergedDraw:
+        case Op::StripRun:
+        case Op::ImmediateVertex:
+        case Op::FlushImmediate:
+        case Op::AddTriangle:
+        case Op::DrawTriangles:
+            return RpDrawUniforms;
+        case Op::Fill:
+        case Op::DisplayTransfer:
+        case Op::TextureCopy:
+        case Op::Dma:
+            return RpTransfer;
+        case Op::Present:
+        case Op::FrameEnd:
+            return RpPresent;
+        case Op::GpuIdle:
+        case Op::Fence:
+            return RpFence;
+        case Op::GuestWrote:
+        case Op::PageRemap:
+            return RpGuestWrote;
+        default:
+            return RpOtherRecord;
+        }
+    };
+    const ScanPhaseMark record_phase{render_phase_cell,
+                                     render_phase_cell != nullptr ? phase_of(head.op)
+                                                                  : static_cast<unsigned char>(RpOutside)};
+#endif
     switch (head.op) {
     case Op::Wrap:
         break;
@@ -5371,7 +5462,12 @@ void RenderThread::Loop() {
 #ifdef VITA_DEBUG_TOOLS
                 const u64 tools_sleep_start = sceKernelGetProcessTimeWide();
 #endif
-                [[maybe_unused]] const bool woken = Sleep(sleep);
+                bool woken;
+                {
+                    RENDER_PHASE(RpIdle);
+                    woken = Sleep(sleep);
+                }
+                (void)woken;
 #ifdef VITA_DEBUG_TOOLS
                 // Asleep with GPU work pending (a ticket's or the flip's): waiting for the GPU;
                 // else for records.
