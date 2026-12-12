@@ -2441,6 +2441,10 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                                             Core::System::LoopPartNames[k], parts[k] / 1000.0);
                     }
                     LOG_INFO(Frontend, "perf: run loop ms ({} calls): {}", calls, line);
+                    const auto [full, early] = system.TakeRunEnds();
+                    LOG_INFO(Frontend, "perf: guest runs: {} used their slice, {} ended early",
+                             full, early);
+                    LOG_INFO(Frontend, "perf: timing events: {}", Core::Timing::TakeEventCensus());
                 }
                 if (perflog) {
                     // The render thread's counters (sgxd's, the presents', the page moves'):

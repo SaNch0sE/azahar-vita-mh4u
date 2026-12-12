@@ -405,6 +405,9 @@ public:
     static constexpr std::size_t LoopParts = 10;
     static const char* const LoopPartNames[LoopParts];
     std::array<u64, LoopParts> TakeLoopTimes(u64& calls);
+    /// Host 0's guest runs since the last call: those that used up their slice, those that ended
+    /// before it (a reschedule, a stop).
+    std::pair<u64, u64> TakeRunEnds();
     /// The two emulation threads' counters since the last call (perflog).
     struct SecondHostCensus {
         u32 passes{}, runs{}, idles{}, local_svcs{}, forwards{}, held_pages{};

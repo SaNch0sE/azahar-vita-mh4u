@@ -166,6 +166,11 @@ struct TimingEventType {
 class Timing {
 
 public:
+#ifdef VITA_DIAGNOSTICS
+    /// `looptimes`: the events' callbacks since the last call, by name: how many ran and their
+    /// time, most time first.
+    static std::string TakeEventCensus();
+#endif
     struct Event {
         s64 time;
         u64 fifo_order;

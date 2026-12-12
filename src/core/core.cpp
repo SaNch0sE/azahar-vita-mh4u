@@ -111,6 +111,7 @@ enum LoopPart : std::size_t {
 struct LoopClock {
     std::array<std::atomic<u64>, System::LoopParts> us{};
     std::atomic<u64> calls{};
+    std::atomic<u64> runs_full{}, runs_early{}; ///< guest runs that used up their slice, or not
     s64 last = 0; ///< host 0's last mark
     bool on = false;
 };
@@ -141,9 +142,25 @@ std::array<u64, System::LoopParts> System::TakeLoopTimes(u64& calls) {
     calls = loop_clock.calls.exchange(0, std::memory_order_relaxed);
     return out;
 }
+
+std::pair<u64, u64> System::TakeRunEnds() {
+    return {loop_clock.runs_full.exchange(0, std::memory_order_relaxed),
+            loop_clock.runs_early.exchange(0, std::memory_order_relaxed)};
+}
+
+namespace {
+void CountRunEnd(ARM_Interface& core) {
+    if (loop_clock.on) {
+        (core.GetTimer().GetDowncount() <= 0 ? loop_clock.runs_full : loop_clock.runs_early)
+            .fetch_add(1, std::memory_order_relaxed);
+    }
+}
+} // namespace
+#define COUNT_RUN_END(core) CountRunEnd(core)
 #define LOOP_MARK(part) LoopMark(part)
 #else
 #define LOOP_MARK(part)
+#define COUNT_RUN_END(core)
 #endif
 
 System::ResultStatus System::RunLoop(bool tight_loop) {
@@ -359,6 +376,7 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
             } else {
                 current_core_to_execute->Step();
             }
+            COUNT_RUN_END(*current_core_to_execute);
             LOOP_MARK(LoopRun);
         }
         Reschedule();
@@ -417,6 +435,7 @@ System::ResultStatus System::RunLoop(bool tight_loop) {
                 } else {
                     cpu_core->Step();
                 }
+                COUNT_RUN_END(*cpu_core);
                 LOOP_MARK(LoopRun);
             }
             max_slice = cpu_core->GetTimer().GetTicks() - start_ticks;

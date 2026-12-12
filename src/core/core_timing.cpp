@@ -5,6 +5,11 @@
 #include <algorithm>
 #include <random>
 #include <tuple>
+#include <mutex>
+#include <unordered_map>
+#include <vector>
+#include <fmt/format.h>
+#include "common/process_clock.h"
 #include "common/assert.h"
 #include "common/logging/log.h"
 #include "common/settings.h"
@@ -12,6 +17,36 @@
 #include "video_core/renderer_sgxd/sgxd_flags.h"
 
 namespace Core {
+
+#ifdef VITA_DIAGNOSTICS
+namespace {
+// Keyed by the type's address while it lives, but the name is copied in: a state load
+// frees every TimingEventType (Shutdown(true) resets the timing), and the report comes later.
+struct EventTally {
+    std::string name;
+    u64 count, us;
+};
+std::mutex event_census_lock;
+std::unordered_map<const TimingEventType*, EventTally> event_census;
+} // namespace
+
+std::string Timing::TakeEventCensus() {
+    std::vector<std::pair<const TimingEventType*, EventTally>> all;
+    {
+        std::scoped_lock lk{event_census_lock};
+        all.assign(event_census.begin(), event_census.end());
+        event_census.clear();
+    }
+    std::sort(all.begin(), all.end(),
+              [](const auto& x, const auto& y) { return x.second.us > y.second.us; });
+    std::string out;
+    for (const auto& [type, c] : all) {
+        out += fmt::format("{}{} {}x {:.1f} ms", out.empty() ? "" : ", ", c.name, c.count,
+                           c.us / 1000.0);
+    }
+    return out.empty() ? std::string{"none"} : out;
+}
+#endif
 
 // Sort by time, unless the times are the same, in which case sort by the order added to the queue
 bool Timing::Event::operator>(const Timing::Event& right) const {
@@ -23,6 +58,13 @@ bool Timing::Event::operator<(const Timing::Event& right) const {
 }
 
 Timing::Timing(std::size_t num_cores, u32 cpu_clock_percentage, s64 override_base_ticks) {
+#ifdef VITA_DIAGNOSTICS
+    {
+        // The last timing's event types are gone; a new one could reuse an old address.
+        std::scoped_lock lk{event_census_lock};
+        event_census.clear();
+    }
+#endif
     // Generate non-zero base tick count to simulate time the system ran before launching the game.
     // This accounts for games that rely on the system tick to seed randomness.
     const auto base_ticks = override_base_ticks >= 0 ? override_base_ticks : GenerateBaseTicks();
@@ -290,7 +332,23 @@ void Timing::Timer::Advance() {
             // event types).
             SgxdRenderer::SgxdTrace(evt.type->name->c_str(),
                                   static_cast<unsigned>(executed_ticks - evt.time));
+#ifdef VITA_DIAGNOSTICS
+            static const bool census = SgxdRenderer::SgxdFlag("looptimes");
+            const s64 t0 = census ? Common::ProcessClock::now().time_since_epoch().count() : 0;
+#endif
             evt.type->callback(evt.user_data, static_cast<int>(executed_ticks - evt.time));
+#ifdef VITA_DIAGNOSTICS
+            if (census) {
+                const s64 t1 = Common::ProcessClock::now().time_since_epoch().count();
+                std::scoped_lock lk{event_census_lock};
+                EventTally& e = event_census[evt.type];
+                if (e.count == 0) {
+                    e.name = *evt.type->name;
+                }
+                e.count++;
+                e.us += static_cast<u64>(t1 - t0);
+            }
+#endif
         } else {
             LOG_ERROR(Core, "Event '{}' has no callback", *evt.type->name);
         }
