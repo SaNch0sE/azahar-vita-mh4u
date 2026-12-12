@@ -2514,11 +2514,12 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                                      "perf: host 0 idles: work at once {}, no sleep to its own "
                                      "event with host 1 idle {}, with host 1 past it {}, to host "
                                      "1's clock or event {}, slept {}; {:.1f} us of guest time a "
-                                     "no-sleep idle",
+                                     "no-sleep idle; woke host 1 {} times ({:.1f} ms)",
                                      h[0], h[1], h[2], h[3], h[4],
                                      jumps == 0 ? 0.0
                                                 : c.host0_jump_ticks /
-                                                      (BASE_CLOCK_RATE_ARM11 / 1e6) / jumps);
+                                                      (BASE_CLOCK_RATE_ARM11 / 1e6) / jumps,
+                                     c.host0_wakes, c.host0_wake_us / 1000.0);
                         }
                         // Seconds with no game frame: every guest thread once, to the log.
                         static u32 frameless = 0;

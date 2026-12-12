@@ -742,8 +742,18 @@ void System::PublishClock(u32 host) {
                                  std::chrono::steady_clock::now().time_since_epoch())
                                  .count()),
             std::memory_order_relaxed);
+        const auto wake_from = std::chrono::steady_clock::now();
 #endif
         kernel->GetHostInbox(host ^ 1).Wake();
+#ifdef VITA_DIAGNOSTICS
+        if (host == 0) {
+            second_census.host0_wakes++;
+            second_census.host0_wake_us += static_cast<u64>(
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - wake_from)
+                    .count());
+        }
+#endif
     }
 }
 

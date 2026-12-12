@@ -435,6 +435,10 @@ public:
         /// event, a sleep; and the ticks the idles with no sleep moved host 0's clock.
         std::array<u32, 5> host0_idle_how{};
         u64 host0_jump_ticks{};
+        /// Host 0's wakes of idle host 1 at its clock's publish (its clock past host 1's next
+        /// event), and their time in us.
+        u32 host0_wakes{};
+        u64 host0_wake_us{};
     };
     /// Why SecondHostQuiet(until) is false: host 1 running, its next event by `until`, a message
     /// for it, one for host 0, a forwarded svc; 5 when quiet.
