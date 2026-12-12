@@ -102,8 +102,8 @@ public:
      * A frame has ended: from the emulation thread at vblank, with the guest stopped. Whether
      * pages should go back (ReturnUnused): the pool short of free pages, or (looked at every
      * 64th frame) a moved page StaleFrames frames without a use. `render_idle`: the render thread
-     * has taken all the work queued, so that the return waits for nothing else; a title tuned to
-     * keep its moved pages returns stale ones only then.
+     * is asleep with all the work queued done (RenderThread::IdleNow), so that the return waits
+     * for nothing; a title tuned to keep its moved pages returns stale ones only then.
      */
     [[nodiscard]] bool EndFrame(bool render_idle);
 
