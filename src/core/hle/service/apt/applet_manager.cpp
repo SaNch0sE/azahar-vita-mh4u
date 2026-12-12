@@ -1772,6 +1772,9 @@ AppletManager::AppletManager(Core::System& system) : system(system) {
         "APT Button Update Event", [this](std::uintptr_t user_data, s64 cycles_late) {
             ButtonUpdateEvent(user_data, cycles_late);
         });
+    // Polling at 60 Hz: each may run up to 1 ms late, at a slice end that comes anyway.
+    hle_applet_update_event->slack = msToCycles(1);
+    button_update_event->slack = msToCycles(1);
     system.CoreTiming().ScheduleEvent(usToCycles(button_update_interval_us), button_update_event);
 }
 

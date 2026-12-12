@@ -299,17 +299,36 @@ std::size_t Timing::Timer::EventCount(const TimingEventType* type) const {
         event_queue.begin(), event_queue.end(), [&](const Event& e) { return e.type == type; }));
 }
 
+const Timing::Event* Timing::Timer::DeadlineEvent() const {
+    if (event_queue.empty()) {
+        return nullptr;
+    }
+    // The heap orders by time alone; with slack the soonest deadline can be any event's. The
+    // queue holds a handful of events.
+    const Event* best = &event_queue.front();
+    s64 best_at = best->time + best->type->slack;
+    for (const Event& e : event_queue) {
+        const s64 at = e.time + e.type->slack;
+        if (at < best_at || (at == best_at && e < *best)) {
+            best = &e;
+            best_at = at;
+        }
+    }
+    return best;
+}
+
 s64 Timing::Timer::GetMaxSliceLength() const {
-    const auto& next_event = event_queue.begin();
-    if (next_event != event_queue.end()) {
-        ASSERT(next_event->time - executed_ticks > 0);
-        return next_event->time - executed_ticks;
+    if (const Event* next_event = DeadlineEvent()) {
+        const s64 at = next_event->time + next_event->type->slack;
+        ASSERT(at - executed_ticks > 0);
+        return at - executed_ticks;
     }
     return MAX_SLICE_LENGTH;
 }
 
 const TimingEventType* Timing::Timer::NextEventType() const {
-    return event_queue.empty() ? nullptr : event_queue.front().type;
+    const Event* next_event = DeadlineEvent();
+    return next_event ? next_event->type : nullptr;
 }
 
 void Timing::Timer::Advance() {
@@ -361,9 +380,9 @@ void Timing::Timer::SetNextSlice(s64 max_slice_length) {
     slice_length = max_slice_length;
 
     // Still events left (scheduled in the future)
-    if (!event_queue.empty()) {
-        slice_length = static_cast<int>(
-            std::min<s64>(event_queue.front().time - executed_ticks, max_slice_length));
+    if (const Event* next_event = DeadlineEvent()) {
+        slice_length = static_cast<int>(std::min<s64>(
+            next_event->time + next_event->type->slack - executed_ticks, max_slice_length));
     }
 
     downcount = slice_length;

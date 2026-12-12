@@ -149,8 +149,7 @@ ExtraHID::ExtraHID(SendFunc send_func, Core::Timing& timing_, Core::Movie& movie
     hid_polling_callback_id =
         timing.RegisterEvent("ExtraHID::SendHIDStatus", [this](u64, s64 cycles_late) {
             SendHIDStatus();
-            this->timing.ScheduleEvent(msToCycles(hid_period) - cycles_late,
-                                       hid_polling_callback_id);
+            SchedulePolling(msToCycles(hid_period) - cycles_late);
         });
 }
 
@@ -174,7 +173,15 @@ void ExtraHID::HandleConfigureHIDPollingRequest(std::span<const u8> request) {
     // Change HID input polling interval
     timing.UnscheduleEvent(hid_polling_callback_id, 0);
     hid_period = request[1];
-    timing.ScheduleEvent(msToCycles(hid_period), hid_polling_callback_id);
+    SchedulePolling(msToCycles(hid_period));
+}
+
+void ExtraHID::SchedulePolling(s64 cycles_into_future) {
+    // The poll may run a quarter of its period late, at most 1 ms, at a slice end that comes
+    // anyway (the period comes from the game, or from a savestate).
+    hid_polling_callback_id->slack =
+        std::min<s64>(static_cast<s64>(msToCycles(hid_period)) / 4, msToCycles(1));
+    timing.ScheduleEvent(cycles_into_future, hid_polling_callback_id);
 }
 
 void ExtraHID::HandleReadCalibrationDataRequest(std::span<const u8> request_buf) {

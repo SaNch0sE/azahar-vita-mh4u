@@ -161,6 +161,11 @@ using TimedCallback = std::function<void(std::uintptr_t user_data, int cycles_la
 struct TimingEventType {
     TimedCallback callback;
     const std::string* name;
+    /// How late the event may run, in ticks: a slice runs on past its time by up to this much, so
+    /// it fires at a slice end that comes anyway (another event's, a guest syscall's) instead of
+    /// making its own. For periodic housekeeping that reschedules itself `period - cycles_late`
+    /// (input polling), not for events whose timing the guest sees (sleeps, vblank, audio).
+    s64 slack = 0;
 };
 
 class Timing {
@@ -265,6 +270,9 @@ public:
 
     private:
         friend class Timing;
+        /// The queued event the slice has to end for: the soonest time plus slack, or null.
+        const Event* DeadlineEvent() const;
+
         // The queue is a min-heap using std::make_heap/push_heap/pop_heap.
         // We don't use std::priority_queue because we need to be able to serialize, unserialize and
         // erase arbitrary events (RemoveEvent()) regardless of the queue order. These aren't

@@ -683,6 +683,12 @@ Module::Module(Core::System& system) : system(system) {
             UpdateGyroscopeCallback(user_data, cycles_late);
         });
 
+    // Polling: each may run up to 1 ms late, at a slice end that comes anyway. The rate holds
+    // (each reschedules `period - cycles_late`); a game reads the latest entry.
+    for (auto* event : {pad_update_event, accelerometer_update_event, gyroscope_update_event}) {
+        event->slack = msToCycles(1);
+    }
+
     timing.ScheduleEvent(pad_update_ticks, pad_update_event);
 }
 

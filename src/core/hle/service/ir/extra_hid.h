@@ -65,6 +65,8 @@ public:
 private:
     void SendHIDStatus();
     void HandleConfigureHIDPollingRequest(std::span<const u8> request);
+    /// Queues the next poll, its slack from the current period.
+    void SchedulePolling(s64 cycles_into_future);
     void HandleReadCalibrationDataRequest(std::span<const u8> request);
     void LoadInputDevices();
 
