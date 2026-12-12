@@ -689,6 +689,23 @@ private:
         decltype(Pica::RegsInternal::reg_array) regs{}; ///< as the run's first draw left them
     };
     HeldStrips held_strips;
+#ifdef VITA_DIAGNOSTICS
+    /// With sgxd_flags `gscensus`: what changed between one geometry draw and the next (parse
+    /// thread), logged each second.
+    void GsCensus(bool is_indexed);
+    bool gs_census_on{};
+    bool gs_census_prev{};
+    std::array<u32, 0x300> gs_census_regs{};
+    Pica::Uniforms gs_census_vs{}, gs_census_gs{};
+    struct GsCensusCounts {
+        u32 draws, indexed, after_gs, same_all, only_draw_regs, vs_uniforms, gs_uniforms, code,
+            tables, other_regs, vs_rows, gs_rows;
+        std::array<u32, 0x300> reg_changes;
+    };
+    std::mutex gs_census_lock;
+    GsCensusCounts gs_census{};
+    std::chrono::steady_clock::time_point gs_census_since{};
+#endif
     bool RunsDraw(bool is_indexed) const;
     /// Nothing to send since a held run's first draw: no uniform, program or table change, and
     /// every register dirty since as `held_regs` has it but the `allowed` ones.

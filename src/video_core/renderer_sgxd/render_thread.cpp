@@ -400,6 +400,11 @@ public:
     void FlushAll() override {}
     void ClearAll(bool) override {}
     bool AccelerateDrawBatch(bool is_indexed) override {
+#ifdef VITA_DIAGNOSTICS
+        if (t.gs_census_on) {
+            t.GsCensus(is_indexed);
+        }
+#endif
         // A geometry draw whose state is the held run's joins it, an indexed strip the held strips;
         // another draw sends the run first.
         if (t.MergeDraw(is_indexed) || t.JoinStrip(is_indexed)) {
@@ -553,6 +558,7 @@ RenderThread::RenderThread(Pica::PicaCore& pica_, Pica::PicaCore& parse_pica_,
         scan_sampler = Common::NamedThread{Common::ThreadCfg{"scan sampler", 16 * 1024},
                                            [this](std::stop_token stop) { SampleScan(stop); }};
     }
+    gs_census_on = SgxdFlag("gscensus");
     if (SgxdFlag("renderprof")) {
         render_phase_cell = &render_phase_storage;
         render_sampler = Common::NamedThread{Common::ThreadCfg{"render sampler", 16 * 1024},
@@ -563,6 +569,85 @@ RenderThread::RenderThread(Pica::PicaCore& pica_, Pica::PicaCore& parse_pica_,
 
 #ifdef VITA_DIAGNOSTICS
 ScanPhaseCell* render_phase_cell = nullptr;
+
+void RenderThread::GsCensus(bool is_indexed) {
+    const auto& p = parse_pica;
+    const auto& regs = p.regs.internal.reg_array;
+    const bool gs = p.regs.internal.pipeline.use_gs == Pica::PipelineRegs::UseGS::Yes;
+    std::scoped_lock lk{gs_census_lock};
+    if (!gs) {
+        gs_census_prev = false;
+        return;
+    }
+    GsCensusCounts& c = gs_census;
+    c.draws++;
+    c.indexed += is_indexed ? 1 : 0;
+    if (gs_census_prev) {
+        c.after_gs++;
+        const auto rows = [](const Pica::Uniforms& a, const Pica::Uniforms& b) {
+            u32 n = 0;
+            for (u32 r = 0; r < a.f.size(); r++) {
+                n += std::memcmp(&a.f[r], &b.f[r], sizeof(a.f[r])) != 0 ? 1 : 0;
+            }
+            return n + (a.b != b.b ? 1 : 0) + (std::memcmp(&a.i, &b.i, sizeof(a.i)) != 0 ? 1 : 0);
+        };
+        const u32 vs_rows = rows(p.vs_setup.uniforms, gs_census_vs);
+        const u32 gs_rows = rows(p.gs_setup.uniforms, gs_census_gs);
+        const bool code = p.vs_setup.code_hi > p.vs_setup.code_lo ||
+                          p.gs_setup.code_hi > p.gs_setup.code_lo ||
+                          p.vs_setup.swizzle_hi > p.vs_setup.swizzle_lo ||
+                          p.gs_setup.swizzle_hi > p.gs_setup.swizzle_lo;
+        const bool tables =
+            (p.lighting.lut_dirty & Pica::PicaCore::Lighting::LutAllDirty) != 0 ||
+            p.fog.lut_dirty || p.proctex.table_dirty != 0 || p.default_attributes_changed;
+        constexpr std::array draw_regs{PICA_REG_INDEX(pipeline.vertex_offset),
+                                       PICA_REG_INDEX(pipeline.index_array),
+                                       PICA_REG_INDEX(pipeline.num_vertices)};
+        u32 other = 0;
+        for (u32 r = 0; r < gs_census_regs.size(); r++) {
+            if (regs[r] != gs_census_regs[r] &&
+                std::find(draw_regs.begin(), draw_regs.end(), r) == draw_regs.end()) {
+                other++;
+                c.reg_changes[r]++;
+            }
+        }
+        c.vs_uniforms += vs_rows != 0 ? 1 : 0;
+        c.gs_uniforms += gs_rows != 0 ? 1 : 0;
+        c.vs_rows += vs_rows;
+        c.gs_rows += gs_rows;
+        c.code += code ? 1 : 0;
+        c.tables += tables ? 1 : 0;
+        c.other_regs += other != 0 ? 1 : 0;
+        const bool draw_only = vs_rows == 0 && gs_rows == 0 && !code && !tables && other == 0;
+        c.only_draw_regs += draw_only ? 1 : 0;
+    }
+    gs_census_prev = true;
+    std::copy_n(regs.begin(), gs_census_regs.size(), gs_census_regs.begin());
+    gs_census_vs = p.vs_setup.uniforms;
+    gs_census_gs = p.gs_setup.uniforms;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - gs_census_since >= std::chrono::seconds(1)) {
+        gs_census_since = now;
+        std::vector<std::pair<u32, u32>> top;
+        for (u32 r = 0; r < c.reg_changes.size(); r++) {
+            if (c.reg_changes[r] != 0) {
+                top.emplace_back(c.reg_changes[r], r);
+            }
+        }
+        std::sort(top.rbegin(), top.rend());
+        std::string regs_line;
+        for (std::size_t k = 0; k < std::min<std::size_t>(top.size(), 8); k++) {
+            regs_line += fmt::format(" {:#05x}x{}", top[k].second, top[k].first);
+        }
+        LOG_INFO(Render,
+                 "perf: geometry census: {} draws ({} indexed), {} after a geometry draw: {} "
+                 "with only the draw's registers changed; vs uniforms changed {} ({} rows), gs "
+                 "uniforms {} ({} rows), code {}, tables {}, other registers {}:{}",
+                 c.draws, c.indexed, c.after_gs, c.only_draw_regs, c.vs_uniforms, c.vs_rows,
+                 c.gs_uniforms, c.gs_rows, c.code, c.tables, c.other_regs, regs_line);
+        c = {};
+    }
+}
 
 void RenderThread::SampleRender(std::stop_token stop) {
     Common::SetCurrentThreadRole(Common::ThreadRole::Other);
