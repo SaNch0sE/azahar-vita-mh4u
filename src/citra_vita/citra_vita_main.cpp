@@ -385,7 +385,9 @@ void ShutdownSystem(Core::System& system, std::size_t threads_before) {
     // finishes and its threads join here, while everything it may touch is still there; the
     // shutdown joins the rest (the render thread, the DSP's, the services' workers).
     Kernel::JoinAsyncSections();
+    VitaFrontend::CrashReport::ExitStep("the game's end: its background requests joined");
     system.Shutdown();
+    VitaFrontend::CrashReport::ExitStep("the game's end: the emulator shut down");
     // The title's GPU session is over: nothing of it is left for the next one (the game list's
     // banner) to wait on.
     VitaFrontend::SgxdPresent::SessionEnded();
@@ -2030,7 +2032,9 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
             window.SetInputToGuest(true);
             window.SetLoading(false);
             window.SetUi(nullptr);
+            VitaFrontend::CrashReport::ExitStep("the game's end: its shutdown");
             ShutdownSystem(system, threads_before);
+            VitaFrontend::CrashReport::ExitStep("the game's end: shut down");
             window.ForgetSwapToggle();
             Config::SetRunningTitle({});
             VitaFrontend::CrashReport::NoteCheats(nullptr);
@@ -3749,18 +3753,25 @@ int EmulatorMain() {
 #endif
     }
 
+    using VitaFrontend::CrashReport::ExitStep;
+    ExitStep("exit: the game list's loop ended");
     banner.Stop();
+    ExitStep("exit: the banner stopped");
     Config::Save();
     power_window = nullptr;
     if (VitaFrontend::Adhoc::Active()) {
         VitaFrontend::Adhoc::Leave();
     }
     VitaFrontend::Multiplayer::Shutdown();
+    ExitStep("exit: settings saved, the network's sessions ended");
     VitaFrontend::ShutdownInput();
     Common::Log::Stop();
+    ExitStep("exit: input and the log stopped");
 
     sceShellUtilUnlock(shell_locks);
+    ExitStep("exit: the shell's locks given back");
     VitaFrontend::SgxdPresent::Shutdown();
+    ExitStep("exit: the GPU given back");
     return 0;
 }
 
@@ -3871,11 +3882,13 @@ int main(int argc, char* argv[]) {
     // heap's.
     constexpr std::size_t EmulationStackSize = 4 * 1024 * 1024;
 
+    VitaFrontend::CrashReport::ExitStep("the app started", true);
     {
         Common::NamedThread emu_thread{Common::ThreadCfg{"emulation", EmulationStackSize},
                                        EmulatorMain};
         emu_thread.join();
     }
+    VitaFrontend::CrashReport::ExitStep("exit: the emulation thread ended");
     // Nothing of Azahar's stays in the kernel after an exit: the session gave everything back (the
     // GPU at the frontend's shutdown, the core and the moved pages at the title's end), so the
     // module stops, and the next launch loads it again. One that cannot be unloaded stays, and so
@@ -3883,5 +3896,6 @@ int main(int argc, char* argv[]) {
     if (!g_native_error) {
         UnloadAzaharNative(azaharVersion());
     }
+    VitaFrontend::CrashReport::ExitStep("exit: the module's unload tried; the process ends");
     return 0;
 }

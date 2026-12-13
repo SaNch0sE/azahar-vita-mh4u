@@ -665,9 +665,12 @@ void Shutdown() {
         g.display_stop = true;
         DisplayGate().NotifyAll();
     }
+    CrashReport::ExitStep("GPU: the display thread's stop");
     display_thread.join();
+    CrashReport::ExitStep("GPU: the display thread stopped");
     ShowLast();
     ShowBlackFrame();
+    CrashReport::ExitStep("GPU: the black frame shown");
     if (g.texture_size) {
         sgxdUnmap(TextureVa, g.texture_size);
     }
@@ -679,7 +682,9 @@ void Shutdown() {
     if (g.pb_ext >= 0) {
         sgxdUnmap(PbExtVa, PbExtSize);
     }
+    CrashReport::ExitStep("GPU: unmapped; sgxdRelease");
     const int released = sgxdRelease();
+    CrashReport::ExitStep(released == 0 ? "GPU: released" : "GPU: the release failed");
     Report("sgxd: unmap {:#x}, {:#x}; release {:#x} after {} frames", static_cast<u32>(unmapped),
            static_cast<u32>(unmapped_fb), static_cast<u32>(released), g.frame_index);
     FreeBlocks();

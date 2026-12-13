@@ -1936,6 +1936,23 @@ void Write(const char* text) {
     Common::Log::AppendCrashReport(text);
 }
 
+void ExitStep(const char* step, bool first) {
+    char line[160];
+    const int n = std::snprintf(line, sizeof(line), "%llu us: %s\n",
+                                static_cast<unsigned long long>(sceKernelGetProcessTimeWide()),
+                                step);
+    sceClibPrintf("[azahar] exit: %s", line);
+    const SceUID fd =
+        sceIoOpen("ux0:data/azahar/exit_steps.txt",
+                  SCE_O_WRONLY | SCE_O_CREAT | (first ? SCE_O_TRUNC : SCE_O_APPEND), 0666);
+    if (fd < 0) {
+        return;
+    }
+    sceIoWrite(fd, line, static_cast<SceSize>(std::min<int>(n, sizeof(line) - 1)));
+    sceIoSyncByFd(fd, 0);
+    sceIoClose(fd);
+}
+
 void PrintLast() {
     const SceUID fd = sceIoOpen(ReportPath, SCE_O_RDONLY, 0);
     if (fd < 0) {

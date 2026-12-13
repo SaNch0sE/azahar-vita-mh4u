@@ -58,6 +58,11 @@ void NoteCheats(const Cheats::CheatEngine* engine);
 /// lost debug link. Allocates nothing: the heap may be what failed.
 void Write(const char* text);
 
+/// One step of the app's exit, appended to ux0:data/azahar/exit_steps.txt with the process time
+/// and synced, so the last line written before a hang survives the forced power-off. The first
+/// step of an exit (`first`) starts the file over. Allocates nothing.
+void ExitStep(const char* step, bool first = false);
+
 /// The report of a crash on the calling thread, written: `reason`, the thread and its stack, the
 /// size of the last allocation malloc refused, the return addresses found on the stack from here
 /// up (the throw's or the abort's callers, before anything unwinds) and the call chain as the
