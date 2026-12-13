@@ -1348,17 +1348,24 @@ void ShowGxmNotice(const char* title, const std::string& text, const std::string
     // the quick menu does not pass.
     bool held_off = true;
     bool was_overlaid = false;
-    bool fading = false; // since the system's UI left, until the shell blanks its display plane
+    // Since the system's UI left, for as long as the shell's fade takes. Timed, not read from
+    // the shell's display plane (ShellPlaneShown): the notice runs before the GPU is taken, also
+    // when azaharnative did not load or is an older one, and a read of the display's registers
+    // from there hung a console for good (upstream beta-1's core dump in its issue 7).
+    constexpr SceUInt64 FadeUs = 1000 * 1000;
+    bool fading = false;
+    SceUInt64 left_at = 0;
     for (bool done = false; !done;) {
         const bool overlaid = SystemUiOverlaid();
         if (overlaid != was_overlaid) {
             LOG_INFO(Frontend, "notice: the system's UI {} the app", overlaid ? "over" : "off");
             was_overlaid = overlaid;
+            left_at = sceKernelGetProcessTimeWide();
         }
         if (overlaid) {
             fading = true;
         } else if (fading) {
-            fading = ShellPlaneShown();
+            fading = sceKernelGetProcessTimeWide() - left_at < FadeUs;
         }
         if (overlaid || fading) {
             held_off = true;
