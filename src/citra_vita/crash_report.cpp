@@ -1659,7 +1659,8 @@ u64 FileSize(const std::string& path) {
 
 } // Anonymous namespace
 
-std::string ArchiveCrash(const std::string& report, const std::string& dump,
+std::string ArchiveCrash(const std::string& report, const std::string& steps,
+                         const std::string& dump,
                          const std::function<void(u64 done, u64 total)>& progress) {
     SceDateTime now{};
     sceRtcGetCurrentClockLocalTime(&now);
@@ -1675,16 +1676,27 @@ std::string ArchiveCrash(const std::string& report, const std::string& dump,
         LOG_ERROR(Frontend, "Could not create {}: {:#010x}", archive, static_cast<u32>(fd));
         return {};
     }
+    // The files in the archive's order, each with its entry.
+    std::vector<std::string> paths{report};
     std::vector<ZipEntry> entries{{"crash.txt"}};
+    if (!steps.empty() && FileSize(steps) > 0) {
+        paths.push_back(steps);
+        entries.push_back({"exit_steps.txt"});
+    }
     if (!dump.empty()) {
         const std::size_t slash = dump.find_last_of(":/");
+        paths.push_back(dump);
         entries.push_back({slash == std::string::npos ? dump : dump.substr(slash + 1)});
     }
-    const u64 total = FileSize(report) + (dump.empty() ? 0 : FileSize(dump));
+    u64 total = 0;
+    for (const std::string& path : paths) {
+        total += FileSize(path);
+    }
     u64 done = 0;
-    bool ok = ZipFile(fd, report, entries[0], dos_time, dos_date, done, total, progress) &&
-              (dump.empty() ||
-               ZipFile(fd, dump, entries[1], dos_time, dos_date, done, total, progress));
+    bool ok = true;
+    for (std::size_t i = 0; ok && i < paths.size(); ++i) {
+        ok = ZipFile(fd, paths[i], entries[i], dos_time, dos_date, done, total, progress);
+    }
     std::vector<u8> directory;
     for (const ZipEntry& e : entries) {
         const std::vector<u8> h = ZipHeader(e, dos_time, dos_date, true);
@@ -1710,8 +1722,9 @@ std::string ArchiveCrash(const std::string& report, const std::string& dump,
     if (!dump.empty()) {
         sceIoRemove(dump.c_str());
     }
-    sceClibPrintf("[azahar] crash archive %s: %u + %u bytes in %llu\n", archive.c_str(),
-                  entries[0].size, dump.empty() ? 0u : entries[1].size,
+    sceClibPrintf("[azahar] crash archive %s: %u files, %u + %u bytes in %llu\n", archive.c_str(),
+                  static_cast<unsigned>(entries.size()), entries[0].size,
+                  dump.empty() ? 0u : entries.back().size,
                   static_cast<unsigned long long>(FileSize(archive)));
     return archive;
 }
@@ -2001,11 +2014,11 @@ void ExitStep(const char* step, bool first) {
     if (first) {
         // The last run's steps kept: after a crash's restart (the exit watch's) they are the ones
         // that tell where it stopped.
-        sceIoRemove("ux0:data/azahar/exit_steps-last.txt");
-        sceIoRename("ux0:data/azahar/exit_steps.txt", "ux0:data/azahar/exit_steps-last.txt");
+        sceIoRemove(ExitStepsLastPath);
+        sceIoRename(ExitStepsPath, ExitStepsLastPath);
     }
     const SceUID fd =
-        sceIoOpen("ux0:data/azahar/exit_steps.txt",
+        sceIoOpen(ExitStepsPath,
                   SCE_O_WRONLY | SCE_O_CREAT | (first ? SCE_O_TRUNC : SCE_O_APPEND), 0666);
     if (fd < 0) {
         return;

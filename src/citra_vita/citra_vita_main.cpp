@@ -1684,8 +1684,13 @@ std::string ArchivedCrashNotice(VitaFrontend::Ui& ui, const std::function<void()
     ui.SetProgress(0.0f);
     present();
     u64 shown = 0;
+    // The exit's steps of the run that crashed: this run's, or, after Recover's restart, the last
+    // run's (this start moved them aside).
     const std::string archive = VitaFrontend::CrashReport::ArchiveCrash(
-        files.report, files.dump, [&](u64 done, u64 total) {
+        files.report,
+        live ? VitaFrontend::CrashReport::ExitStepsPath
+             : VitaFrontend::CrashReport::ExitStepsLastPath,
+        files.dump, [&](u64 done, u64 total) {
             // Alive: a full dump takes about a minute to pack, past the stall watch's limit.
             VitaFrontend::CrashReport::StallWatchBeat();
             const u64 now = sceKernelGetProcessTimeWide();

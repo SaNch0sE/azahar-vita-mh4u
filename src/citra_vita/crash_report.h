@@ -63,6 +63,8 @@ void Write(const char* text);
 /// app's start (`first`) starts the file over, the last run's kept as exit_steps-last.txt.
 /// Allocates nothing.
 void ExitStep(const char* step, bool first = false);
+inline constexpr char ExitStepsPath[] = "ux0:data/azahar/exit_steps.txt";
+inline constexpr char ExitStepsLastPath[] = "ux0:data/azahar/exit_steps-last.txt";
 
 /// The report of a crash on the calling thread, written: `reason`, the thread and its stack, the
 /// size of the last allocation malloc refused, the return addresses found on the stack from here
@@ -110,11 +112,13 @@ u64 LastDumpSize();
 void NoteDumpSize(const char* path);
 
 /// A crash's files in one archive for the player to send: ux0:data/azahar/crashes/crash-DATE-TIME
-/// .zip with the report (`report`, as crash.txt) and the core dump (`dump`, under its own name),
+/// .zip with the report (`report`, as crash.txt), the exit's steps (`steps`, as exit_steps.txt;
+/// none: left out, as is an empty or missing file) and the core dump (`dump`, under its own name),
 /// deflated, and the dump deleted once the archive is whole. `progress` gets the bytes read so far
 /// and the whole. The archive's path, or empty when it could not be written: then both files stay
 /// as they were. A healthy process's: it allocates.
-std::string ArchiveCrash(const std::string& report, const std::string& dump,
+std::string ArchiveCrash(const std::string& report, const std::string& steps,
+                         const std::string& dump,
                          const std::function<void(u64 done, u64 total)>& progress);
 
 /// The heap's live blocks of 512 KiB or more, each with the return addresses on its allocating
