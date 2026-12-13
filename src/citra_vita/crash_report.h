@@ -136,6 +136,16 @@ void PrintLeaks(bool every_chunk);
 constexpr unsigned StallSeconds = 150;
 void StartStallWatch();
 void StallWatchBeat();
+/// The exit watch (every build): a title's quit or the app's exit that has not finished
+/// ExitWatchSeconds after ExitWatchStart prints every thread's state to the crash report
+/// (PrintThreadStates), then recovers: the report, a core dump and the game list again, its notice
+/// naming the dump. A quit stuck while the app owns the GPU otherwise freezes the whole console:
+/// the shell cannot draw, and the PS button does not leave the app. StartExitWatch once, from the
+/// frontend's thread; `what` names the step for the report and must outlive the watch.
+constexpr unsigned ExitWatchSeconds = 20;
+void StartExitWatch();
+void ExitWatchStart(const char* what);
+void ExitWatchEnd();
 /// The listing: on the debug channel, or with `to_report` in the crash report on the memory card
 /// only.
 void PrintThreadStates(const char* reason, bool to_report = false);

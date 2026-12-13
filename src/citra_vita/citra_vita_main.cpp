@@ -2038,6 +2038,7 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
             window.SetInputToGuest(true);
             window.SetLoading(false);
             window.SetUi(nullptr);
+            VitaFrontend::CrashReport::ExitWatchStart("the game's quit");
             VitaFrontend::CrashReport::ExitStep("the game's end: its shutdown");
 #ifdef VITA_DEBUG_TOOLS
             if (hang_next_quit) {
@@ -2049,6 +2050,7 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
 #endif
             ShutdownSystem(system, threads_before);
             VitaFrontend::CrashReport::ExitStep("the game's end: shut down");
+            VitaFrontend::CrashReport::ExitWatchEnd();
             window.ForgetSwapToggle();
             Config::SetRunningTitle({});
             VitaFrontend::CrashReport::NoteCheats(nullptr);
@@ -3771,6 +3773,8 @@ int EmulatorMain() {
     }
 
     using VitaFrontend::CrashReport::ExitStep;
+    // To the process's end: the exit watch recovers one that hangs.
+    VitaFrontend::CrashReport::ExitWatchStart("the app's exit");
     ExitStep("exit: the game list's loop ended");
     banner.Stop();
     ExitStep("exit: the banner stopped");
@@ -3877,6 +3881,7 @@ int main(int argc, char* argv[]) {
         VitaFrontend::CrashReport::StartStallWatch();
     }
 #endif
+    VitaFrontend::CrashReport::StartExitWatch();
     // Before anything is brought up, because the first start after a boot restarts from here.
     g_native_error = LoadAzaharNative(relaunched);
     if (!g_native_error) {

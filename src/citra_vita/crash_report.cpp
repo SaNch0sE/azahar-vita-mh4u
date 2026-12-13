@@ -1805,6 +1805,62 @@ void Recover(const char* reason) {
     __builtin_trap();
 }
 
+namespace {
+SceUID exit_watch_flag = -1;
+/// The process time (us) the watched quit or exit must end by; 0 while none is watched.
+std::atomic<SceUInt64> exit_watch_deadline{0};
+std::atomic<const char*> exit_watch_what{nullptr};
+} // namespace
+
+void StartExitWatch() {
+    if (main_thread == 0) {
+        main_thread = sceKernelGetThreadId();
+    }
+    exit_watch_flag = sceKernelCreateEventFlag("azahar exit watch", 0, 0, nullptr);
+    if (exit_watch_flag < 0) {
+        sceClibPrintf("[azahar] exit watch: no event flag (%08x)\n",
+                      static_cast<unsigned>(exit_watch_flag));
+        return;
+    }
+    // For the process's life: never joined. Asleep until a quit or an exit starts.
+    new Common::NamedThread(Common::ThreadCfg{"exit watch", 16 * 1024}, [] {
+        for (;;) {
+            unsigned int bits = 0;
+            sceKernelWaitEventFlag(exit_watch_flag, 1, SCE_EVENT_WAITOR | SCE_EVENT_WAITCLEAR_PAT,
+                                   &bits, nullptr);
+            for (SceUInt64 deadline; (deadline = exit_watch_deadline.load()) != 0;) {
+                if (sceKernelGetProcessTimeWide() < deadline) {
+                    sceKernelDelayThread(250 * 1000);
+                    continue;
+                }
+                const char* const what = exit_watch_what.load();
+                char reason[128];
+                std::snprintf(reason, sizeof(reason), "%s did not finish in %u s",
+                              what != nullptr ? what : "the exit", ExitWatchSeconds);
+                ExitStep(reason);
+                Common::Log::RenewCrashReport();
+                PrintThreadStates(reason, true);
+                Common::Log::AppendCrashReport("[azahar] exit watch: recovering\n");
+                reported = true;
+                Recover(reason);
+            }
+        }
+    });
+}
+
+void ExitWatchStart(const char* what) {
+    exit_watch_what.store(what);
+    exit_watch_deadline.store(sceKernelGetProcessTimeWide() +
+                              static_cast<SceUInt64>(ExitWatchSeconds) * 1000000);
+    if (exit_watch_flag >= 0) {
+        sceKernelSetEventFlag(exit_watch_flag, 1);
+    }
+}
+
+void ExitWatchEnd() {
+    exit_watch_deadline.store(0);
+}
+
 void StallWatchBeat() {
     if (stall_flag >= 0) {
         sceKernelSetEventFlag(stall_flag, 1);
