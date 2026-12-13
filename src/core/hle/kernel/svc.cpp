@@ -47,6 +47,7 @@
 #include "core/hle/kernel/wait_object.h"
 #include "core/hle/result.h"
 #include "core/hle/service/plgldr/plgldr.h"
+#include "core/loader/title_patches.h"
 #include "video_core/gpu.h"
 
 namespace Kernel {
@@ -416,6 +417,10 @@ public:
     /// watcher telling the emulator of an event of the game's, r0 its kind.
     static constexpr u32 WatchSvc = 0xF0;
     void Watch();
+    /// A buffer event of svc 0xF0's (3, 4, 5): the buffer at `buffer`, `size` bytes, its type.
+    void WatchBuffer(u32 event, VAddr buffer, u32 size, u32 type);
+    /// svc 0xF1 (WatchHookSvc): a title patch's watcher hook.
+    void WatchHook();
     bool LocalToSecondHost(u32 immediate);
     void CallSVCLocal(u32 immediate);
 
@@ -2455,22 +2460,53 @@ void SVC::Watch() {
     case 2: // The frame's buffer at r1, r2 bytes, written from now on.
         system.GPU().WatchFrameBuffer(GetReg(1), GetReg(2));
         break;
-    case 3: // A GPU buffer at r1, r2 bytes, filled (its unlock); r3 its class << 8 | its type.
-        // Type 0 alone: the others' data is copied into the buffer past the unlock's start.
-        if ((GetReg(3) & 0xff) == 0) {
-            system.GPU().GameBuffer(GetReg(1), GetReg(2), 0);
-        }
-        break;
+    case 3: // A GPU buffer at r1, r2 bytes: filled (its unlock); r3 its class << 8 | its type.
     case 4: // The same, about to be written (its lock).
-        system.GPU().GameBuffer(GetReg(1), GetReg(2), 1);
-        break;
     case 5: // The same, going away (its destructor).
-        system.GPU().GameBuffer(GetReg(1), GetReg(2), 2);
+        WatchBuffer(event, GetReg(1), GetReg(2), GetReg(3) & 0xff);
         break;
     default:
         ASSERT_MSG(false, "svc 0xF0: a watcher's event {} (r1 {:08x}, r2 {:08x})", event,
                    GetReg(1), GetReg(2));
     }
+}
+
+void SVC::WatchBuffer(u32 event, VAddr buffer, u32 size, u32 type) {
+    switch (event) {
+    case 3:
+        // Type 0 alone: the others' data is copied into the buffer past the unlock's start.
+        if (type == 0) {
+            system.GPU().GameBuffer(buffer, size, 0);
+        }
+        break;
+    case 4:
+        system.GPU().GameBuffer(buffer, size, 1);
+        break;
+    case 5:
+        system.GPU().GameBuffer(buffer, size, 2);
+        break;
+    }
+}
+
+void SVC::WatchHook() {
+    Core::ARM_Interface& cpu = system.GetRunningCore();
+    // An ARM svc: the PC is past it. GetReg(15), not GetPC(): in a Vita upcall the resume PC.
+    const VAddr site = cpu.GetReg(15) - 4;
+    const Process& process = *kernel.GetCurrentProcess();
+    const u64 title_id = process.codeset != nullptr ? process.codeset->program_id : 0;
+    const auto hook = Loader::WatchHookAt(title_id, site);
+    ASSERT_MSG(hook.has_value(), "svc 0xF1 at {:08x} is no watcher hook of title {:016x}", site,
+               title_id);
+    // The routine's object, an MT Framework GPU buffer: +0x11 its type, +0x14 its size, +0x18 its
+    // memory.
+    const VAddr object = GetReg(0);
+    WatchBuffer(hook->event, memory.Read32(object + 0x18), memory.Read32(object + 0x14),
+                memory.Read8(object + 0x11));
+    // The move it stands in for: mov rd, rm, rd one of r0-r12.
+    const u32 rd = hook->replaced >> 12 & 0xf;
+    ASSERT_MSG((hook->replaced & 0xfff0ff0) == 0x1a00000 && rd < 13,
+               "svc 0xF1 at {:08x}: {:08x} is no register move", site, hook->replaced);
+    SetReg(rd, GetReg(hook->replaced & 0xf));
 }
 
 const SVC::FunctionDef* SVC::GetSVCInfo(u32 func_num) {
@@ -2516,6 +2552,10 @@ void SVC::CallSVCForUpcall(u32 immediate) {
     std::scoped_lock lock{kernel.GetHLELock()};
     if (immediate == WatchSvc) {
         Watch();
+        return;
+    }
+    if (immediate == WatchHookSvc) {
+        WatchHook();
         return;
     }
     const FunctionDef* info = GetSVCInfo(immediate);
@@ -2578,6 +2618,11 @@ void SVC::CallSVC(u32 immediate) {
 
     if (immediate == WatchSvc) {
         Watch();
+        system.perf_stats->EndSVCProcessing();
+        return;
+    }
+    if (immediate == WatchHookSvc) {
+        WatchHook();
         system.perf_stats->EndSVCProcessing();
         return;
     }

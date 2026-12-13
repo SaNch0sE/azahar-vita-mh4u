@@ -26,6 +26,7 @@
 #include "core/hle/kernel/kernel.h"
 #include "core/hle/kernel/memory.h"
 #include "core/hle/kernel/process.h"
+#include "core/hle/kernel/svc.h"
 #include "core/loader/title_patches.h"
 #include "core/memory.h"
 #include "video_core/gpu.h"
@@ -340,20 +341,19 @@ constexpr std::array mh4u_buffer_watchers{
     PatchWord{0x00dec320, 0, 0xe92d4070}, PatchWord{0x00dec324, 0, 0xeae127c7},
 };
 
-/// A state's load: the GPU buffers its game holds, as the watchers above would have named them
-/// (a state keeps none, and one saved before the patch went in has never had them named). Each
-/// live buffer object starts with its class's vtable (a destructor stores its base class's there
-/// first): the application's memory is searched for the three, and a buffer of type 0 with its
-/// memory in GPU memory is named filled.
-void Mh4uBuffersLoaded(Core::System& system, const Kernel::Process& process) {
-    constexpr std::array<u32, 3> vtables{0x00e7b070, 0x00e7adfc, 0x00e7ba7c};
-    // Each vtable's destructor where this code has it: another version's are elsewhere.
-    constexpr std::array<u32, 3> destructors{0x0062dac4, 0x00628b2c, 0x00636218};
+/// A state's load: the GPU buffers its game holds, as the watchers would have named them (a state
+/// keeps none, and one saved before the patch went in has never had them named). Each live buffer
+/// object of MT Framework (MH4U's, MHXX's) starts with its class's vtable (a destructor stores its
+/// base class's there first): the application's memory is searched for the three classes', and a
+/// buffer of type 0 with its memory in GPU memory is named filled. `destructors`: each vtable's
+/// second entry where this code has it (another version's code is left alone).
+void MtBuffersLoaded(Core::System& system, const Kernel::Process& process, const char* game,
+                     const std::array<u32, 3>& vtables, const std::array<u32, 3>& destructors) {
     for (std::size_t i = 0; i < vtables.size(); i++) {
         u32 word = 0;
         system.Memory().ReadBlock(process, vtables[i] + 4, &word, sizeof(word));
         if (word != destructors[i]) {
-            LOG_WARNING(Loader, "MH4U: the GPU buffers' vtables are another version's");
+            LOG_WARNING(Loader, "{}: the GPU buffers' vtables are another version's", game);
             return;
         }
     }
@@ -396,7 +396,53 @@ void Mh4uBuffersLoaded(Core::System& system, const Kernel::Process& process) {
             named++;
         }
     }
-    LOG_INFO(Loader, "MH4U: {} GPU buffers named after the state's load", named);
+    LOG_INFO(Loader, "{}: {} GPU buffers named after the state's load", game, named);
+}
+
+void Mh4uBuffersLoaded(Core::System& system, const Kernel::Process& process) {
+    MtBuffersLoaded(system, process, "MH4U", {0x00e7b070, 0x00e7adfc, 0x00e7ba7c},
+                    {0x0062dac4, 0x00628b2c, 0x00636218});
+}
+
+// Monster Hunter XX (Japan; its code as the English patch v3.1 update has it, with or without a
+// single-screen mod): MH4U's watchers, the same engine's vertex, index and texture buffers (the
+// same +0x11 type, +0x14 size, +0x18 memory). Its code's free space at the text's end is a
+// single-screen mod's, so no routine goes in: each routine's second instruction, `mov r4, r0`
+// after its push, becomes svc 0xF1 (Kernel::WatchHookSvc), and the emulator tells of the buffer
+// and does the move (WatchHookAt). Found by MH4U's routines' instructions (branches masked) and the vtables: index,
+// vertex and texture buffers' unlocks 0x00875170, 0x0087a260, 0x00881818; locks 0x008750d0,
+// 0x0087a1c0, 0x00881568; destructors 0x0087531c, 0x0087a40c, 0x00882da4 (the texture's vtable
+// holds its deleting wrapper, 0x00882d78).
+struct HookSite {
+    VAddr site;
+    u32 replaced;
+    u32 event;
+};
+constexpr u32 MovR4R0 = 0xe1a04000;
+constexpr std::array mhxx_hook_sites{
+    HookSite{0x0087a264, MovR4R0, 3}, // vertex buffer unlock (0x0087a260)
+    HookSite{0x00875174, MovR4R0, 3}, // index buffer unlock (0x00875170)
+    HookSite{0x0088181c, MovR4R0, 3}, // texture unlock (0x00881818)
+    HookSite{0x0087a1c4, MovR4R0, 4}, // vertex buffer lock (0x0087a1c0)
+    HookSite{0x008750d4, MovR4R0, 4}, // index buffer lock (0x008750d0)
+    HookSite{0x0088156c, MovR4R0, 4}, // texture lock (0x00881568)
+    HookSite{0x0087a410, MovR4R0, 5}, // vertex buffer destructor (0x0087a40c)
+    HookSite{0x00875320, MovR4R0, 5}, // index buffer destructor (0x0087531c)
+    HookSite{0x00882da8, MovR4R0, 5}, // texture destructor (0x00882da4)
+};
+template <std::size_t N>
+constexpr std::array<PatchWord, N> HookWords(const std::array<HookSite, N>& sites) {
+    std::array<PatchWord, N> words{};
+    for (std::size_t i = 0; i < N; i++) {
+        words[i] = PatchWord{sites[i].site, sites[i].replaced, 0xef000000u | Kernel::WatchHookSvc};
+    }
+    return words;
+}
+constexpr auto mhxx_buffer_watchers = HookWords(mhxx_hook_sites);
+
+void MhxxBuffersLoaded(Core::System& system, const Kernel::Process& process) {
+    MtBuffersLoaded(system, process, "MHXX", {0x00d15450, 0x00d151dc, 0x00d15e5c},
+                    {0x0087a40c, 0x0087531c, 0x00882d78});
 }
 
 // MH4U with the Heavenfall mod: each update, the mod looks up every live object's hash (its first
@@ -593,6 +639,10 @@ constexpr std::array title_patches{
                TuningFastShadows | TuningGeometryBatches | TuningPvEffectLighting |
                    TuningKeepMovedPages | TuningParallelGeometry | TuningHudScale |
                    TuningEvenPacing | TuningTexSBias},
+    TitlePatch{MonsterHunterXxJpn, Translatable("GPU buffers reported"),
+               Translatable("The game tells Azahar where its models and textures are and "
+                            "when it rewrites them, so Azahar has less to keep track of."),
+               mhxx_buffer_watchers, nullptr, 0, MhxxBuffersLoaded},
     TitlePatch{XenobladeUsa, Translatable("Left eye only"),
                Translatable("The game draws its 3D scene twice, once per eye, even with 3D off. "
                             "Only one picture is shown, so only the left eye's is drawn."),
@@ -664,6 +714,17 @@ const char* RegionOf(std::string_view product_code) {
 }
 
 } // namespace
+
+std::optional<WatchHook> WatchHookAt(u64 title_id, VAddr site) {
+    if (title_id == MonsterHunterXxJpn) {
+        for (const HookSite& h : mhxx_hook_sites) {
+            if (h.site == site) {
+                return WatchHook{h.event, h.replaced};
+            }
+        }
+    }
+    return std::nullopt;
+}
 
 std::string TitlePatchesWarning(u64 title_id, std::string_view product_code, u16 remaster_version,
                                 const std::vector<bool>& in) {

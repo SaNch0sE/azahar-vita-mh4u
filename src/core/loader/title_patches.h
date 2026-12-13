@@ -6,6 +6,7 @@
 
 #include <array>
 #include <atomic>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -60,6 +61,17 @@ void TitlePatchesLoaded(Core::System& system, const Kernel::Process& process,
  * revision, `remaster_version`, or an update; `in` from ApplyTitlePatches). Names the copy they
  * are made for. Empty when they run, or when the game has none.
  */
+/// A watcher hook in the running title's code (Kernel::WatchHookSvc, svc 0xF1): the event it
+/// tells of (svc 0xF0's: 3 filled, 4 about to be written, 5 going away), for the GPU buffer object
+/// in r0, and the instruction it stands in for (`mov rd, rm`).
+struct WatchHook {
+    u32 event;
+    u32 replaced;
+};
+
+/// The title's watcher hook at `site` (its svc's address), or none.
+[[nodiscard]] std::optional<WatchHook> WatchHookAt(u64 title_id, VAddr site);
+
 [[nodiscard]] std::string TitlePatchesWarning(u64 title_id, std::string_view product_code,
                                               u16 remaster_version, const std::vector<bool>& in);
 

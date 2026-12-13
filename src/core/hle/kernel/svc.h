@@ -14,6 +14,13 @@ class System;
 
 namespace Kernel {
 
+/// svc 0xF1, a title patch's watcher hook: it stands in for an instruction of a routine the patch
+/// watches (a register move, `mov rd, rm`), at a site the patch names (Loader::WatchHookAt). It
+/// tells the emulator what svc 0xF0 would, then does the move it replaced. Needs no room in the
+/// game's code for a routine, so it goes in beside a mod that takes the code's free space. It
+/// changes only r0-r12, so the Vita's upcalls (which give back those) may run it.
+constexpr u32 WatchHookSvc = 0xF1;
+
 class SVC;
 
 class SVCContext {
