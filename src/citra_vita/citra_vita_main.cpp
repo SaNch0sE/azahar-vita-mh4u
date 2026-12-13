@@ -376,6 +376,12 @@ const char* DescribeLoadError(Core::System::ResultStatus status) {
 
 /// Shuts the system down. `threads_before`: the threads running before the title
 /// (RunningNamedThreads), all that may be left after it.
+#ifdef VITA_DEBUG_TOOLS
+/// The command `hangquit`: the next quit of a title stops before its shutdown for good, as one
+/// stuck in it would (the exit watch's test).
+bool hang_next_quit = false;
+#endif
+
 void ShutdownSystem(Core::System& system, std::size_t threads_before) {
     // A title's process alive after its shutdown keeps its kernel objects and its page table
     // (5 MiB) on the heap for good. Reported with the HLE async sections in flight.
@@ -2033,6 +2039,14 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
             window.SetLoading(false);
             window.SetUi(nullptr);
             VitaFrontend::CrashReport::ExitStep("the game's end: its shutdown");
+#ifdef VITA_DEBUG_TOOLS
+            if (hang_next_quit) {
+                LOG_WARNING(Frontend, "hangquit: the quit stops here for good");
+                for (;;) {
+                    sceKernelDelayThread(1000 * 1000);
+                }
+            }
+#endif
             ShutdownSystem(system, threads_before);
             VitaFrontend::CrashReport::ExitStep("the game's end: shut down");
             window.ForgetSwapToggle();
@@ -2090,6 +2104,9 @@ bool RunTitle(Core::System& system, VitaFrontend::EmuWindowVita& window, VitaFro
                     // The pause menu opened as the PS button opens it, for scripts that test it.
                     LOG_INFO(Frontend, "menu (command)");
                     window.OpenPauseMenuSoon();
+                } else if (command == "hangquit") {
+                    LOG_INFO(Frontend, "hangquit (command): the next quit hangs");
+                    hang_next_quit = true;
                 } else if (command == "menu quit") {
                     // As a player quits: the pause menu open a second, then its "Quit game".
                     LOG_INFO(Frontend, "menu quit (command)");
