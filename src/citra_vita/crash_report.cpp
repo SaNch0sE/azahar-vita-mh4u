@@ -1998,6 +1998,12 @@ void ExitStep(const char* step, bool first) {
                                 static_cast<unsigned long long>(sceKernelGetProcessTimeWide()),
                                 step);
     sceClibPrintf("[azahar] exit: %s", line);
+    if (first) {
+        // The last run's steps kept: after a crash's restart (the exit watch's) they are the ones
+        // that tell where it stopped.
+        sceIoRemove("ux0:data/azahar/exit_steps-last.txt");
+        sceIoRename("ux0:data/azahar/exit_steps.txt", "ux0:data/azahar/exit_steps-last.txt");
+    }
     const SceUID fd =
         sceIoOpen("ux0:data/azahar/exit_steps.txt",
                   SCE_O_WRONLY | SCE_O_CREAT | (first ? SCE_O_TRUNC : SCE_O_APPEND), 0666);

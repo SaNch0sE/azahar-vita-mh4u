@@ -59,8 +59,9 @@ void NoteCheats(const Cheats::CheatEngine* engine);
 void Write(const char* text);
 
 /// One step of the app's exit, appended to ux0:data/azahar/exit_steps.txt with the process time
-/// and synced, so the last line written before a hang survives the forced power-off. The first
-/// step of an exit (`first`) starts the file over. Allocates nothing.
+/// and synced, so the last line written before a hang survives the forced power-off. The
+/// app's start (`first`) starts the file over, the last run's kept as exit_steps-last.txt.
+/// Allocates nothing.
 void ExitStep(const char* step, bool first = false);
 
 /// The report of a crash on the calling thread, written: `reason`, the thread and its stack, the
