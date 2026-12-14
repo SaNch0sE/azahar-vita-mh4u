@@ -445,6 +445,44 @@ void MhxxBuffersLoaded(Core::System& system, const Kernel::Process& process) {
                     {0x0087a40c, 0x0087531c, 0x00882d78});
 }
 
+// Monster Hunter 4 Ultimate (Europe): the USA's watchers as MHXX's hooks are made (svc 0xF1 for
+// each routine's `mov r4, r0`), so that no routine needs the text's free space (Heavenfall's code
+// takes its tail). The European code is the American one moved: the base game's by 0x18, its
+// update's (1.1) by 0x5d0, the routines' instructions the same but for branches and pointers.
+constexpr std::array mh4u_eur_hook_sites{
+    HookSite{0x0062d93c, MovR4R0, 3}, // vertex buffer unlock (0x0062d938)
+    HookSite{0x006289a4, MovR4R0, 3}, // index buffer unlock (0x006289a0)
+    HookSite{0x00634c54, MovR4R0, 3}, // texture unlock (0x00634c50)
+    HookSite{0x0062d894, MovR4R0, 4}, // vertex buffer lock (0x0062d890)
+    HookSite{0x00628910, MovR4R0, 4}, // index buffer lock (0x0062890c)
+    HookSite{0x006349b8, MovR4R0, 4}, // texture lock (0x006349b4)
+    HookSite{0x0062dae0, MovR4R0, 5}, // vertex buffer destructor (0x0062dadc)
+    HookSite{0x00628b48, MovR4R0, 5}, // index buffer destructor (0x00628b44)
+    HookSite{0x00636260, MovR4R0, 5}, // texture destructor (0x0063625c)
+};
+constexpr auto mh4u_eur_buffer_watchers = HookWords(mh4u_eur_hook_sites);
+constexpr std::array mh4u_eur_update_hook_sites{
+    HookSite{0x0062def4, MovR4R0, 3}, // vertex buffer unlock (0x0062def0)
+    HookSite{0x00628f5c, MovR4R0, 3}, // index buffer unlock (0x00628f58)
+    HookSite{0x0063520c, MovR4R0, 3}, // texture unlock (0x00635208)
+    HookSite{0x0062de4c, MovR4R0, 4}, // vertex buffer lock (0x0062de48)
+    HookSite{0x00628ec8, MovR4R0, 4}, // index buffer lock (0x00628ec4)
+    HookSite{0x00634f70, MovR4R0, 4}, // texture lock (0x00634f6c)
+    HookSite{0x0062e098, MovR4R0, 5}, // vertex buffer destructor (0x0062e094)
+    HookSite{0x00629100, MovR4R0, 5}, // index buffer destructor (0x006290fc)
+    HookSite{0x00636818, MovR4R0, 5}, // texture destructor (0x00636814)
+};
+constexpr auto mh4u_eur_update_buffer_watchers = HookWords(mh4u_eur_update_hook_sites);
+
+void Mh4uEurBuffersLoaded(Core::System& system, const Kernel::Process& process) {
+    MtBuffersLoaded(system, process, "MH4U (Europe)", {0x00e7b070, 0x00e7adfc, 0x00e7ba7c},
+                    {0x0062dadc, 0x00628b44, 0x00636230});
+}
+void Mh4uEurUpdateBuffersLoaded(Core::System& system, const Kernel::Process& process) {
+    MtBuffersLoaded(system, process, "MH4U (Europe, 1.1)", {0x00e7b0a0, 0x00e7ae2c, 0x00e7baac},
+                    {0x0062e094, 0x006290fc, 0x006367e8});
+}
+
 // MH4U with the Heavenfall mod: each update, the mod looks up every live object's hash (its first
 // word) in a 107-entry table at 0x0113527c, one entry after another (the loop at 0x0113f888, about
 // 5% of the game's time in the forest). Most objects are in no entry and walk all 107. A bitmap of
@@ -604,6 +642,7 @@ constexpr std::array mh4u_heavenfall_kind_filter{
 
 constexpr u64 XenobladeUsa = 0x000400000F700100;
 constexpr u64 MonsterHunter4UltimateUsa = 0x0004000000126300;
+constexpr u64 MonsterHunter4UltimateEur = 0x0004000000126100;
 constexpr u64 MonsterHunterXxJpn = 0x0004000000197100;
 
 constexpr std::array title_patches{
@@ -625,6 +664,33 @@ constexpr std::array title_patches{
                             "the objects the table cannot hold, with the same result."),
                mh4u_heavenfall_object_filter},
     TitlePatch{MonsterHunter4UltimateUsa, Translatable("Heavenfall object kinds"),
+               Translatable("With the Heavenfall mod, its search for objects of certain kinds "
+                            "skips the objects of other kinds, with the same result."),
+               mh4u_heavenfall_kind_filter},
+    // Monster Hunter 4 Ultimate (Europe): the USA's, its code's own watchers (the base game's or
+    // its update's: one goes in), and Heavenfall's searches where its European code has the
+    // American's words there (it puts its own code at the same addresses for both).
+    TitlePatch{MonsterHunter4UltimateEur, Translatable("SaNch0sE optimizations"),
+               Translatable("Speed-ups made for this game on the Vita, with the same picture. Its "
+                            "sprite, grass and particle batches get the room they need, and stay "
+                            "short where their sprites lie far apart in the game's data. A screen "
+                            "the layout does not show is not drawn."),
+               std::span<const PatchWord>{}, nullptr, TuningGeometryBatches | TuningHiddenScreen | TuningHudScale |
+                   TuningEvenPacing | TuningKeepMovedPages | TuningFastShadows |
+                   TuningPvEffectLighting},
+    TitlePatch{MonsterHunter4UltimateEur, Translatable("GPU buffers reported"),
+               Translatable("The game tells Azahar where its models and textures are and "
+                            "when it rewrites them, so Azahar has less to keep track of."),
+               mh4u_eur_buffer_watchers, nullptr, 0, Mh4uEurBuffersLoaded},
+    TitlePatch{MonsterHunter4UltimateEur, Translatable("GPU buffers reported (update)"),
+               Translatable("The game tells Azahar where its models and textures are and "
+                            "when it rewrites them, so Azahar has less to keep track of."),
+               mh4u_eur_update_buffer_watchers, nullptr, 0, Mh4uEurUpdateBuffersLoaded},
+    TitlePatch{MonsterHunter4UltimateEur, Translatable("Heavenfall object search"),
+               Translatable("With the Heavenfall mod, its search of a table for each object skips "
+                            "the objects the table cannot hold, with the same result."),
+               mh4u_heavenfall_object_filter},
+    TitlePatch{MonsterHunter4UltimateEur, Translatable("Heavenfall object kinds"),
                Translatable("With the Heavenfall mod, its search for objects of certain kinds "
                             "skips the objects of other kinds, with the same result."),
                mh4u_heavenfall_kind_filter},
@@ -716,12 +782,22 @@ const char* RegionOf(std::string_view product_code) {
 } // namespace
 
 std::optional<WatchHook> WatchHookAt(u64 title_id, VAddr site) {
-    if (title_id == MonsterHunterXxJpn) {
-        for (const HookSite& h : mhxx_hook_sites) {
+    const auto find = [site](std::span<const HookSite> sites) -> std::optional<WatchHook> {
+        for (const HookSite& h : sites) {
             if (h.site == site) {
                 return WatchHook{h.event, h.replaced};
             }
         }
+        return std::nullopt;
+    };
+    if (title_id == MonsterHunterXxJpn) {
+        return find(mhxx_hook_sites);
+    }
+    if (title_id == MonsterHunter4UltimateEur) {
+        if (auto hook = find(mh4u_eur_hook_sites)) {
+            return hook;
+        }
+        return find(mh4u_eur_update_hook_sites);
     }
     return std::nullopt;
 }
@@ -2790,7 +2866,8 @@ void SetEngineFilterOff(u64 title_id, std::size_t filter, bool off) {
 /// the prologue: the title menu and the prologue ran at 92-97% speed trying for 60, and at a
 /// steady 30 and full speed with the limit.
 std::optional<u8> TitleEngineDefault(u64 title_id, std::size_t value) {
-    if (title_id == MonsterHunter4UltimateUsa && value == 0) {
+    if ((title_id == MonsterHunter4UltimateUsa || title_id == MonsterHunter4UltimateEur) &&
+        value == 0) {
         return 1; // engine_values[0] mMaxFps: 30
     }
     return std::nullopt;
@@ -2873,7 +2950,7 @@ constexpr std::array mh4u_setting_defaults{
 } // Anonymous namespace
 
 std::span<const TitleSettingDefault> TitleSettingDefaultsOf(u64 title_id) {
-    if (title_id == MonsterHunter4UltimateUsa) {
+    if (title_id == MonsterHunter4UltimateUsa || title_id == MonsterHunter4UltimateEur) {
         return mh4u_setting_defaults;
     }
     return {};

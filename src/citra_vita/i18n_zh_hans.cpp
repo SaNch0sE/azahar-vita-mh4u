@@ -275,6 +275,7 @@ constexpr std::array table{std::to_array<Translation>({
     {"Menu theme", "菜单主题"},
     {"Model files reported", "上报模型文件"},
     {"GPU buffers reported", "上报 GPU 缓冲区"},
+    {"GPU buffers reported (update)", "上报 GPU 缓冲区（更新版）"},
     {"Heavenfall object search", "Heavenfall 对象查找"},
     {"Heavenfall object kinds", "Heavenfall 对象种类"},
     {"Motion controls", "体感操作"},
