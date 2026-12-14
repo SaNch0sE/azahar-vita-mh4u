@@ -681,11 +681,13 @@ constexpr std::array title_patches{
     TitlePatch{MonsterHunter4UltimateEur, Translatable("GPU buffers reported"),
                Translatable("The game tells Azahar where its models and textures are and "
                             "when it rewrites them, so Azahar has less to keep track of."),
-               mh4u_eur_buffer_watchers, nullptr, 0, Mh4uEurBuffersLoaded},
+               mh4u_eur_buffer_watchers, nullptr, TuningDemoteWaitedBuffers,
+               Mh4uEurBuffersLoaded},
     TitlePatch{MonsterHunter4UltimateEur, Translatable("GPU buffers reported (update)"),
                Translatable("The game tells Azahar where its models and textures are and "
                             "when it rewrites them, so Azahar has less to keep track of."),
-               mh4u_eur_update_buffer_watchers, nullptr, 0, Mh4uEurUpdateBuffersLoaded},
+               mh4u_eur_update_buffer_watchers, nullptr, TuningDemoteWaitedBuffers,
+               Mh4uEurUpdateBuffersLoaded},
     TitlePatch{MonsterHunter4UltimateEur, Translatable("Heavenfall object search"),
                Translatable("With the Heavenfall mod, its search of a table for each object skips "
                             "the objects the table cannot hold, with the same result."),
