@@ -616,6 +616,9 @@ private:
     /// By address, none overlapping another.
     std::vector<GameBufferRange> game_buffers;
     std::size_t last_game_buffer{};
+    /// The buffers a lock of which waited for the GPU, watched no more until they go
+    /// (Loader::TuningDemoteWaitedBuffers): their unlocks do not name them again.
+    std::vector<std::pair<PAddr, PAddr>> demoted_game_buffers;
     [[nodiscard]] GameBufferRange* InGameBuffer(PAddr addr, u32 bytes);
     /// A texture read inside a game buffer: Moves for the pages it shares with other data alone
     /// (the game writes the buffer's own pages past a lock, which waits for this read's work).

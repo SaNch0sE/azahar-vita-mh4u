@@ -1904,6 +1904,10 @@ void RenderThread::GameBuffer(PAddr addr, u32 size, u32 event) {
     last_game_buffer = 0;
     switch (event) {
     case GameBufferFilled:
+        if (std::find(demoted_game_buffers.begin(), demoted_game_buffers.end(),
+                      std::pair{addr, hi}) != demoted_game_buffers.end()) {
+            return;
+        }
         // Its own lock waited for the work that read what was there (or its destructor did).
         first = game_buffers.erase(first, last);
         game_buffers.insert(first, GameBufferRange{addr, hi, 0});
@@ -1914,8 +1918,8 @@ void RenderThread::GameBuffer(PAddr addr, u32 size, u32 event) {
     case GameBufferWriting: {
 #ifdef VITA_DIAGNOSTICS
         const auto start = Clock::now();
-        const bool waits = ticket != 0 && !InterruptPoll(ticket);
 #endif
+        const bool waits = ticket != 0 && !InterruptPoll(ticket);
         WaitReadTicket(ticket);
         for (auto it = first; it != last; ++it) {
             it->read_ticket = 0;
@@ -1928,6 +1932,14 @@ void RenderThread::GameBuffer(PAddr addr, u32 size, u32 event) {
             game_buffer_wait_us.fetch_add(Since(start), std::memory_order_relaxed);
         }
 #endif
+        // Read by the GPU still at its lock: written while read, frame after frame. Its pages
+        // are held from now on (the reads queued so far are done: none was held).
+        if (waits && Loader::TitleTuned(Loader::TuningDemoteWaitedBuffers)) {
+            for (auto it = first; it != last; ++it) {
+                demoted_game_buffers.emplace_back(it->lo, it->hi);
+            }
+            game_buffers.erase(first, last);
+        }
         return;
     }
     case GameBufferGone:
@@ -1939,6 +1951,8 @@ void RenderThread::GameBuffer(PAddr addr, u32 size, u32 event) {
         game_buffer_gone.fetch_add(static_cast<u32>(last - first), std::memory_order_relaxed);
 #endif
         game_buffers.erase(first, last);
+        std::erase_if(demoted_game_buffers,
+                      [&](const auto& d) { return d.first < hi && d.second > addr; });
         return;
     default:
         ASSERT_MSG(false, "render thread: a game buffer's event {}", event);
@@ -2003,6 +2017,7 @@ void RenderThread::SetResourceRanges(std::span<const u32> words) {
     resources.clear();
     // Not in states (the buffers a state's game loaded are held page by page, as before).
     game_buffers.clear();
+    demoted_game_buffers.clear();
     last_game_buffer = 0;
     for (std::size_t i = 0; i + 3 <= words.size(); i += 3) {
         WatchResource(words[i], words[i + 1] - words[i]);

@@ -642,7 +642,7 @@ constexpr std::array title_patches{
     TitlePatch{MonsterHunterXxJpn, Translatable("GPU buffers reported"),
                Translatable("The game tells Azahar where its models and textures are and "
                             "when it rewrites them, so Azahar has less to keep track of."),
-               mhxx_buffer_watchers, nullptr, 0, MhxxBuffersLoaded},
+               mhxx_buffer_watchers, nullptr, TuningDemoteWaitedBuffers, MhxxBuffersLoaded},
     TitlePatch{XenobladeUsa, Translatable("Left eye only"),
                Translatable("The game draws its 3D scene twice, once per eye, even with 3D off. "
                             "Only one picture is shown, so only the left eye's is drawn."),

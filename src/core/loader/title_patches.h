@@ -110,6 +110,12 @@ enum TitleTuningBit : u32 {
     /// a hair below the edge's value, and a nearest read there takes the atlas texel left of the
     /// sprite: one-pixel lines at the seams of a 2D layout drawn at a scale.
     TuningTexSBias = 1u << 8,
+    /// A game buffer (RenderThread::GameBuffer) whose lock had to wait for the GPU's reads of it
+    /// is watched no more: its pages are held as any other memory's from then on, so the next
+    /// frames' writes to it are versioned, not waited for. For a game that locks a buffer the GPU
+    /// still reads about every frame (MHXX: 22 waits a second, 433 ms); MH4U's rarer waits cost
+    /// less than holding those buffers' pages.
+    TuningDemoteWaitedBuffers = 1u << 9,
 };
 inline std::atomic<u32> title_tuning{0};
 /// The tuning bits a title's built-in patches ask for (a menu's: the title need not be running).
