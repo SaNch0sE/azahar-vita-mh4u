@@ -4,6 +4,7 @@
 
 #include "core/arm/vita/arm_vita_native.h"
 
+#include <cstdio>
 #include <psp2/kernel/clib.h>
 #include <psp2/kernel/processmgr.h>
 #include <algorithm>
@@ -4948,6 +4949,20 @@ std::string TakeGuestPcs() {
     for (std::size_t i = 0; i < all.size() && i < 20; i++) {
         out += fmt::format(" {}:{:08x} {}", all[i].first >> 32, static_cast<u32>(all[i].first),
                            all[i].second);
+    }
+    // Every block of the interval, not only its top 20, a line an interval in
+    // ux0:data/azahar/guestpcs.txt (made new at the run's first): the whole profile, its tail
+    // included, for a host to add up over the seconds it measures.
+    static bool first = true;
+    if (std::FILE* f = std::fopen("ux0:data/azahar/guestpcs.txt", first ? "w" : "a")) {
+        first = false;
+        std::string line = fmt::format("{}", samples);
+        for (const auto& [key, count] : all) {
+            line += fmt::format(" {}:{:x}:{}", key >> 32, static_cast<u32>(key), count);
+        }
+        line += '\n';
+        std::fwrite(line.data(), 1, line.size(), f);
+        std::fclose(f);
     }
     return out;
 }
