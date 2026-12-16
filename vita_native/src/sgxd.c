@@ -158,6 +158,14 @@ static volatile int sgxd_death_stop;
 #define SGXD_DEATH_POLL_US 250000u
 #define SGXD_DEATH_SILENT_US 1000000u
 static void sgxd_death_watch_start(void);
+// Two suspends the owner comes back from, which the watch must not take for its death: its own
+// core dump (azaharCoredump, set meanwhile) and a standby it did not give the GPU back for in time,
+// until sgxd_sysevent takes the GPU down (the time of the standby's ask; a standby called off ends
+// the hold by itself).
+static volatile int sgxd_death_dump;
+static volatile int sgxd_death_standby;
+static volatile uint32_t sgxd_death_standby_at;
+#define SGXD_DEATH_STANDBY_US 30000000u
 static SceUID sgxd_sysevent_uid = -1;
 
 static sgxd_sysevent_fn sgxd_gpu_sysevent;
@@ -835,6 +843,9 @@ static int sgxd_standby_sysevent(int resume, int eventid, void *args, void *opt)
     if (resume != 0 || eventid != 0x20f || sgxd_mutex < 0) {
         return 0;
     }
+    // The applications' suspend comes after this: no death (sgxd_death_held).
+    sgxd_death_standby_at = ksceKernelGetSystemTimeLow();
+    sgxd_death_standby = 1;
     ksceKernelLockMutex(sgxd_mutex, 1, NULL);
     const SceUID flag = sgxd_state == SGXD_OWNED ? sgxd_standby_flag : -1;
     const uint32_t bits = sgxd_standby_bits;
@@ -1164,13 +1175,21 @@ static int sgxd_all_suspended(SceUID pid) {
     return 1;
 }
 
+static int sgxd_death_held(void) {
+    if (sgxd_death_standby &&
+        ksceKernelGetSystemTimeLow() - sgxd_death_standby_at >= SGXD_DEATH_STANDBY_US) {
+        sgxd_death_standby = 0;
+    }
+    return sgxd_death_dump || sgxd_death_standby;
+}
+
 static int sgxd_death_watch(SceSize args, void *argp) {
     (void)args;
     (void)argp;
     while (!sgxd_death_stop) {
         ksceKernelDelayThread(SGXD_DEATH_POLL_US);
         const SceUID owner = sgxd_owner;
-        if (sgxd_state != SGXD_OWNED || owner < 0 ||
+        if (sgxd_state != SGXD_OWNED || owner < 0 || sgxd_death_held() ||
             ksceKernelGetSystemTimeLow() - sgxd_last_call < SGXD_DEATH_SILENT_US ||
             !sgxd_all_suspended(owner)) {
             continue;
