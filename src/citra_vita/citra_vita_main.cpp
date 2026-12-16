@@ -3791,8 +3791,13 @@ int EmulatorMain() {
     VitaFrontend::Multiplayer::Shutdown();
     ExitStep("exit: settings saved, the network's sessions ended");
     VitaFrontend::ShutdownInput();
+    ExitStep("exit: input stopped");
+    // Not blanked here, as a failed assertion's Log::Stop does: SgxdPresent::Shutdown shows a black
+    // frame, and a plugin's hook of sceDisplaySetFrameBuf may not expect a null frame
+    // (VitaGrafix's overlay reads it), which would crash the app while it holds the GPU.
+    Common::Log::SetStopHook(nullptr);
     Common::Log::Stop();
-    ExitStep("exit: input and the log stopped");
+    ExitStep("exit: the log stopped");
 
     sceShellUtilUnlock(shell_locks);
     ExitStep("exit: the shell's locks given back");
