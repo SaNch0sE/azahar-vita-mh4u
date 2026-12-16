@@ -22,8 +22,11 @@ static int coredump_thread(SceSize args, void *argp) {
     (void)args;
     (void)argp;
     // 100 as the system's own crash path passes it (SceCoredumpTriggerParam's word at 0x24).
-    return coredump_create(coredump_pid, "AZAHARPSV", 9, "Azahar", 6, 100, coredump_path,
-                           sizeof(coredump_path));
+    const int ret = coredump_create(coredump_pid, "AZAHARPSV", 9, "Azahar", 6, 100, coredump_path,
+                                    sizeof(coredump_path));
+    // Here, not in the caller: a caller killed meanwhile would leave it set.
+    sgxd_death_dump = 0;
+    return ret;
 }
 
 int azaharCoredump(char *user_path, uint32_t path_size) {
@@ -47,8 +50,12 @@ int azaharCoredump(char *user_path, uint32_t path_size) {
         goto out;
     }
     int created = AZAHAR_ERR_TIMEOUT;
+    // The dump suspends the process, which may hold the GPU: not its death (sgxd_death_held).
+    sgxd_death_dump = 1;
     if (ksceKernelStartThread(thread, 0, NULL) >= 0) {
         ksceKernelWaitThreadEnd(thread, &created, NULL);
+    } else {
+        sgxd_death_dump = 0;
     }
     ksceKernelDeleteThread(thread);
     coredump_path[sizeof(coredump_path) - 1] = '\0';
